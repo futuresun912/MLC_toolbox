@@ -1,3 +1,11 @@
+MLC_toolbox
+
+Run Sample from the repository root for the native MATLAB or Octave example.
+See README.md for current usage, benchmarks and citations.
+
+Historical third-party setup notes follow. These optional dependencies are
+not needed for Sample or test_toolbox.
+
 README
 
 To use this library

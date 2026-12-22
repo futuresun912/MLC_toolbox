@@ -1,88 +1,206 @@
-## MLC_toolbox
-A MATLAB/OCTAVE library for Multi-Label Classification
+# MLC_toolbox
 
-## Current available functions: 
-Clustering-based method, CBMLC, HOMER, CLMLC SLEEC(?) 
-Ensemble-based method,   ECC, RAkEL, RAkEL-d, fRAkEL, TREMLC, MLCEnsemble,COCOA  
-Feature Space Dimension Reduction (FSDR)  
-FSDR-unsupervised method (confirmed), PCA, NMF, LPP, NPE,      
-FSDR-supervised method (confirmed), MLSI, MFFM, RFS, OPLS, MHSL, FScore, MLJMI, MLMIM, MLMRMR, SVP, CCA, MLDA, MIFS,   
-Label Space Dimension Reduction (LSDR), CSSP,PLST,CPLST,FaIE,BMaD,LEML  
-Process methods, CC, Meta-Label CC, PS, triClass    
-MLC-base classifiers (confirmed), BR, LP, MLKNN, BR with Random Under/Over Sampling, Top-k,FastXML(confirmed only on Windows)   
-MLC-base classifiers (unconfirmed), BPMLL, CLR, rankSVM  
+Build multi-label classifiers from ordered MATLAB or GNU Octave stages. [Sample.m](Sample.m) compares linear and nonlinear binary relevance on all five stored Enron folds. The default benchmark requires only this checkout. It does not call FastXML, LIBSVM, LIBLINEAR or a MEX file.
 
-Base Classifiers
-LIBLINEAR, LIBSVM, rigde regression, k-NN
+## Start here
 
+Run from the repository root.
 
-## How to run Sample Code (Sample.m)
-# Dataset     
-`dataname='{datasetname}'`  dataset can be found dataset/matfile/  
-`numCV = 3 or 5 or 10`      3-CV or 5-CV or 10-CV we already splited training/test instance, indices can be found dataset/index/n-fold/  
+~~~matlab
+Sample
+[mu,se,V,info] = mlc_run('flags');
+disp(info.metrics)
+disp(info.methods)
+~~~
 
----
+Use a cell array to name one pipeline and place it inside the outer cell array of methods. For instance, this compares five methods on the same rows.
 
-# Method  
-`method.name{'{meethodname1}','{methodname2}',...}`  
-In this library we can combine any problem transformation methods.  
-For example, when we want to conduct PCA for the feature selection first, and then conduct k-means to divide instances, at last, random Classifier Chain use for each cluster,  
-  `method.name={'PCA',CBMLC','rCC'}`  
-methods are conducted on this order. So if you want to conduct k-means first and then conduct PCA for each cluster,   
-`method.name{'CBMLC','PCA','rCC'}`  
-NOTE: CBMLC is Clustering Based Multi-Label Classification method.  
+~~~matlab
+o = struct();
+o.methods = {'BR','KernelBR','MLKNN',{'PCA','rCC'},{'CLMLC','BR'}};
+o.storePredictions = true;
+o.storeScores = true;
+[mu,se,V,info] = mlc_run('scene',o);
+pred = info.predictions{2,1};
+scores = info.scores{2,1};
+~~~
 
----
+Inputs to the classifiers are N × D features and **N × L labels**. Packaged MAT files and [read_Data](function/util/read_Data.m) store labels as **L × N**. The runner transposes exactly once at the boundary. Returned scores and decisions use one row per example. Set the storage options only when these matrices are needed.
 
-# Parameters for each method  
-Many methods may have several parameters with different name, so we gave up to implement CLI. We use file for setting parameters.(you can also add the code on Sample.m)   
-Set{methodname}Parameter.m is a file to set parameter. see function/{category}/{methodname}/Set{methodname}Parameter.m  
-For example  
-```SetPCAParameter.m  
-function[param]=SetPCAParameter(~)  
-%setPCAParameter  
-%Dimensionality of the feature subspace  
-param.dim=300;  
-```  
-On some parameters, you can define values depends on dataset information by setting with string from like,  
- 
-```SetPCAParameter.m  
-function[param]=SetPCAParameter(~)  
-%setPCAParameter  
-%Dimensionality of the feature subspace  
-param.dim= 'numF*0.5';  
-```  
-The method command the string line and substitute the value of the result  
-In this library,   
-`numF` is the number of features  
-`numN` is the number of instances  
-`numL` is the number of labels 
+- `mu` and `se` have one column per method. Row 1 is mean seconds per split for training and prediction, including the decision rule. Other rows are named by `info.metrics`. The separate training and testing times are in `info.trainSeconds` and `info.testSeconds`.
+- `V` is metrics × splits × methods, in trial-major order. The reported standard error is descriptive across splits. A single fixed test split gives NaN. Set `o.metrics='core'` to compute only exact match, Hamming score, Macro-F1 and Micro-F1.
+- `o.folds` defaults to 5. The supplied 3-, 5- and 10-fold indices have ten trials. Choose columns with `o.trials=[1 2]`. The default is trial 1. Use `o.splitSeed` to request newly generated folds. Unindexed files use seed 17 by default. `o.seed` controls estimator seeds separately and defaults to 17. Changing the method order leaves the split and method seeds unchanged.
+- Image uses its predefined 400/200 split. A fold ID of zero denotes a training-only row. Ignore these rows in stored predictions. Scores there are NaN. The fixed split cannot be shuffled.
+- For custom data, pass `struct('data',X,'target',Y','indices',ids)` as the first argument, where Y is N × L with 0/1 or −1/+1 labels. Supply one column of consecutive fold IDs per trial or a single 0/1 train/test indicator.
 
----
-# Base Line Classifier 
-Most methods based on traditional binary/multi-class classifier to solve MLC 
-`method.base.name='{base classifier name}`   
-Now we support `liinear_svm` from LIBLINEAR,`svm` from LIBSVM, `ridge` (ridge regression)  and 'knn' (k-nearest neighbor)  
+## Fit, reuse and customize
 
----
+~~~matlab
+addAllpath
+[X,Y,ids] = read_Data('enron',5);
+te = ids(:,1)==1;
+A = X(~te,:);
+B = Y(:,~te)';
+m = SetALLParams(struct('name',{{'KernelBR'}}));
+m.param{1}.maxCenters = 512;
+m.param{1}.batchSize = 128;
+model = MLC_train(A,B,m);
+[scores,timing,H] = MLC_test(A,B,X(te,:),model,m);
+result = Evaluation(Y(:,te)',scores,H);
+~~~
 
-# Threshold   
-Some methods returns not discrete 0-1 classification results but scores for labels  
-To obtain <b>classification result</b>, threshold is needed.   
-`method.th.type='Scut' or 'Rcut' or 'Pcut' `   
-`method.th.param=parameter` 
-Now, we support, Scut, Rcut, Pcut. 
+The first two outputs of the training and testing wrappers retain their legacy meaning. The optional third test output is a binary decision matrix. KernelBR and the paper adapters use their fitted decisions by default. An explicit `m.th` overrides this behavior. Keep the original training inputs available for pipelines that use neighbors, clusters or centering.
 
----
+~~~matlab
+m = SetALLParams(struct('name',{{'PCA','BR'}}));
+m.param{1}.dim = 'numF*0.5';
+m.base = struct('name','ridge','param',struct('lambda',0.1));
+m.th = struct('type','SCut','param',0.5);
+[results,scores,pred] = conductExpriments(m,1,5,'enron');
+disp(results{1}{1})
+~~~
 
-# Results
-`res.{criteria}` contains result   
+[conductExpriments](conductExpriments.m) keeps the original spelling and nested cell outputs. Numeric dimensions and simple single-operation expressions such as `numF*0.5` or `numL/2` are supported for PCA and OPLS. Use explicit numbers for more complex expressions. In the runner, pass configured method structs as cells in `o.methods`.
 
+## What changed
 
+- BR shares a single multi-output ridge solve. The default penalty of 0.1 includes the intercept. Wide designs use a sample-space system. First-order rCC uses Schur complements for the added parent columns. Its default linear soft feedback can yield the same decisions as BR. Use explicit parent thresholds or sample subsets in ECC for different behavior.
+- MLKNN uses blocked Euclidean neighbors. Its default type 2 averages 25 neighboring label vectors. Type 1 fits smoothed ML-kNN probabilities with leave-one-out counts. Training excludes the specific query index even when feature vectors repeat.
+- PCA and OPLS work on the smaller Gram matrix. The native CLMLC pipeline fits OPLS, clusters examples and predicts groups of labels. Graph construction handles absent labels and spectral clustering uses the lowest Laplacian eigenvectors. Native CLMLC and the companion CLMLC_V13 preset are separate implementations.
+- [KernelBR](function/MLCbase/BR/KernelBR_train.m) uses the [MLC_Matlab kernel implementation](https://github.com/futuresun912/MLC_Matlab/tree/77220c73b05eb8c7a7d0dc0bd5c2833d1ad0ef29/method/ProTrans) with up to 768 landmarks. The Micro-F1 cutoff is fitted by leaving out each training response with the training feature map fixed. Empty predictions get the highest active label only if every training row is nonempty. Saved models contain landmark features.
+- [Evaluation](eval/Evaluation.m) ranks continuous scores. Earlier versions passed binary decisions to coverage, average precision, pair ranking and one-error. Changes to those definitions do not demonstrate classifier gains. Precision and nDCG cap k at the label count. Equal scores keep label order. Label AUC uses half credit for ties and excludes constant labels. Pair ranking requires a strictly higher score for the positive label and skips rows without both classes. Undefined AUC or pair ranking is NaN. Hamming and pair ranking are scores. Lower is better for coverage and one-error.
+- [Thresholding](function/Threshold/Thresholding.m) supports strict SCut (`>`), RCut (top labels per row) and PCut (top rows per label). When counts are omitted, the last two derive them from training labels. PCut is batch-dependent.
 
-## Contributors
-Keigo Kimura(KKimura360) and Lu Sun(futuresun912).  
+## Paired benchmark
 
+[Fold-level results](tests/benchmark_results.csv) cover 31 distinct datasets, 151 splits and 299,529 test rows per method for BR and KernelBR. Corel5k-sparse and tmc2007-500 duplicate other inputs and are counted once. For the 17 distinct datasets with stored indices, the first predefined five-fold trial is used. The eight remaining Corel16k variants and five RCV1 subsets use seed 17. Image keeps its official split. Means weight each dataset equally after averaging its folds.
 
-## Contacts   
-keikim360{at}gmail.com
+| Method | Exact match | Hamming score | Macro-F1 | Micro-F1 | Label AUC | Average precision |
+|---|---:|---:|---:|---:|---:|---:|
+| BR | 0.16147 | 0.93607 | 0.21366 | 0.36305 | 0.77771 | 0.55777 |
+| KernelBR | 0.18026 | 0.93642 | 0.29979 | 0.50999 | 0.79924 | 0.58135 |
+
+**Choose BR for lower cost.** KernelBR gained Micro-F1 on all 31 datasets and Macro-F1 on 30, with a decline on Genbase. Exact match improved on 21, tied on one and declined on nine. Hamming score declined on 22 despite a small gain in the mean. Full-panel training and prediction totaled 67.56 s for BR and 433.71 s for KernelBR. This is a comparison of two estimators. The accelerated linear BR preserved all 50,057,473 decisions of [the original ridge BR](https://github.com/futuresun912/MLC_toolbox/tree/b8f081678669539c90b90ac78e957cb7c7306eec) using common inputs, splits and SCut.
+
+On the first split of each of Flags, Emotions, CAL500, Scene, Yeast, Image and Enron, an alternating-order comparison measured 0.491 s → 0.195 s for ridge BR and 18.445 s → 0.454 s for ridge rCC. All 47,296 decisions per method agreed. Enron accounts for most of the chain speedup. Timings are indicative on a shared CPU with GNU Octave 9.4.0 and one BLAS thread per worker. The [paired timing rows](tests/ridge_timings.csv) include differences on small tasks.
+
+## Companion research methods
+
+Six additional presets use a local copy of [MLC_Matlab](https://github.com/futuresun912/MLC_Matlab/tree/77220c73b05eb8c7a7d0dc0bd5c2833d1ad0ef29). The optional [ML-FSDR](https://github.com/futuresun912/ML-FSDR/tree/ffa76a6277db0ca1812fea4a37d7855d706e9d15) example shares one ranking per outer training fold. Neither checkout is needed for Sample or the native test suite.
+
+~~~matlab
+o = struct();
+o.paperRoot = '../MLC_Matlab';
+o.methods = {'PACC','PACCLDF','MLSF','CLMLC_V13','oCC','EoCC'};
+[mu,se,V,info] = mlc_run('flags',o);
+
+addpath('../ML-FSDR')
+o.methods = {'BR','KernelBR'};
+o.selector = @(A,B) FSDR_select(A,B','reader_stable');
+o.featureCount = 50;
+[mu,se,V,info] = mlc_run('enron',o);
+~~~
+
+The callback must return a permutation of all original feature indices. Only outer training rows reach the callback. Selection precedes the estimators' internal tuning. See `info.columns` and `info.selectionSeconds` for selected features and the separate cost of ranking and slicing. The paper adapters keep native decisions and use model-specific ranking outputs such as PACC marginals. Use a trusted local checkout.
+
+The smaller panel below averages CAL500, Emotions, Enron, Flags, Image, Scene and Yeast on the same 31 splits. These results compare toolbox configurations on common data. Each paper has its own experimental protocol.
+
+| Method | Exact match | Hamming score | Macro-F1 | Micro-F1 |
+|---|---:|---:|---:|---:|
+| BR | 0.20358 | 0.82331 | 0.43779 | 0.56364 |
+| KernelBR | 0.27008 | 0.83135 | 0.52624 | 0.66412 |
+| rCC | 0.20358 | 0.82331 | 0.43779 | 0.56364 |
+| ECC | 0.20358 | 0.82331 | 0.43779 | 0.56364 |
+| MLKNN | 0.18919 | 0.81733 | 0.34190 | 0.49183 |
+| OPLS+BR | 0.20488 | 0.83086 | 0.43296 | 0.57124 |
+| PCA+BR | 0.20441 | 0.83134 | 0.42325 | 0.57796 |
+| CLMLC | 0.23700 | 0.82165 | 0.42376 | 0.56351 |
+| PACC | 0.24362 | 0.82344 | 0.45853 | 0.59033 |
+| PACCLDF | 0.28532 | 0.82698 | 0.50356 | 0.64305 |
+| MLSF | 0.29790 | 0.83927 | 0.49509 | 0.63213 |
+| CLMLC_V13 | 0.30405 | 0.83694 | 0.49656 | 0.63553 |
+| oCC | 0.31065 | 0.84213 | 0.49316 | 0.64075 |
+| EoCC | 0.30809 | 0.84622 | 0.50001 | 0.65207 |
+
+## Reproduce
+
+~~~matlab
+addpath('tests')
+test_toolbox()
+benchmark_toolbox('enron',{'BR','KernelBR'},tempname,'full')
+% Optional with the two companion repositories checked out
+test_companions('../MLC_Matlab','../ML-FSDR')
+~~~
+
+The [workflow](.github/workflows/verify.yml) runs the native regression suite and Enron example under MATLAB and Octave. The full benchmark was run separately in Octave. Software versions can change generated permutations or numerical ties. Use the same saved folds for exact comparisons.
+
+## Other methods and credits
+
+The original method folders remain available via `addAllpath`. These include HOMER, RAkEL, COCOA, label-space reductions, feature selection, neural methods, label powerset and SVM wrappers. See the original [method catalog](https://github.com/futuresun912/MLC_toolbox/blob/b8f081678669539c90b90ac78e957cb7c7306eec/README.md) and [dependency notes](README). These optional legacy paths were outside the benchmark. Some require compatible third-party tools or compiled bindings. Review each dependency before running its setup. The legacy Comparison script uses LIBLINEAR and graphics.
+
+Contributors include Keigo Kimura (KKimura360) and Lu Sun (futuresun912). See [LICENSE](LICENSE) for the toolbox license and the upstream directories for third-party credits.
+
+## Citing these methods
+
+Please cite the corresponding papers when using a method.
+
+~~~bibtex
+@inproceedings{SunKudo2015PACC,
+  author    = {Lu Sun and Mineichi Kudo},
+  title     = {Polytree-Augmented Classifier Chains for Multi-Label Classification},
+  booktitle = {Proceedings of the Twenty-Fourth International Joint Conference on Artificial Intelligence},
+  series    = {IJCAI 2015},
+  pages     = {3834--3840},
+  year      = {2015},
+  address   = {Buenos Aires, Argentina},
+  url       = {https://ijcai.org/proceedings/2015/539}
+}
+
+@article{sun2019paccldf,
+  author  = {Sun, Lu and Kudo, Mineichi},
+  title   = {Multi-label classification by polytree-augmented classifier chains with label-dependent features},
+  journal = {Pattern Analysis and Applications},
+  year    = {2019},
+  volume  = {22},
+  number  = {3},
+  pages   = {1029--1049},
+  doi     = {10.1007/s10044-018-0711-6},
+  url     = {https://doi.org/10.1007/s10044-018-0711-6}
+}
+
+@inproceedings{sun2016mlsf,
+  author    = {Sun, Lu and Kudo, Mineichi and Kimura, Keigo},
+  title     = {Multi-Label Classification with Meta-Label-Specific Features},
+  booktitle = {2016 23rd International Conference on Pattern Recognition ({ICPR})},
+  year      = {2016},
+  pages     = {1612--1617},
+  publisher = {IEEE},
+  address   = {Cancun, Mexico},
+  doi       = {10.1109/ICPR.2016.7899867},
+  url       = {https://doi.org/10.1109/ICPR.2016.7899867}
+}
+
+@inproceedings{sun2016clmlc,
+  author    = {Sun, Lu and Kudo, Mineichi and Kimura, Keigo},
+  title     = {A Scalable Clustering-Based Local Multi-Label Classification Method},
+  booktitle = {Proceedings of the 22nd European Conference on Artificial Intelligence ({ECAI} 2016)},
+  series    = {Frontiers in Artificial Intelligence and Applications},
+  volume    = {285},
+  publisher = {IOS Press},
+  year      = {2016},
+  pages     = {261--268},
+  doi       = {10.3233/978-1-61499-672-9-261},
+  url       = {https://doi.org/10.3233/978-1-61499-672-9-261}
+}
+
+@article{sun2018occ,
+  author  = {Sun, Lu and Kudo, Mineichi},
+  title   = {Optimization of classifier chains via conditional likelihood maximization},
+  journal = {Pattern Recognition},
+  volume  = {74},
+  pages   = {503--517},
+  year    = {2018},
+  doi     = {10.1016/j.patcog.2017.09.034},
+  url     = {https://doi.org/10.1016/j.patcog.2017.09.034}
+}
+~~~

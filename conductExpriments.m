@@ -1,31 +1,23 @@
 function [res,conf,pred]=conductExpriments(method,numTrial,numCV,dataname)
-
-[data,target,indices]=readData(dataname,numCV);
-
-res=cell(numTrial,1);
-conf=cell(numTrial,1);
-pred=cell(numTrial,1);
-for countTrial=1:numTrial
-    index=indices(:,countTrial);
-    res{countTrial}=cell(numCV,1);
-    conf{countTrial}=cell(numCV,1);
-    pred{countTrial}=cell(numCV,1);
-    for countCV=1:numCV
-        test = (index == countCV); 
-        train = ~test; 
-        data=sparse(data);
-        X=data(train,:);
-        Xt=data(test,:);
-        Y=target(:,train')';
-        Yt=target(:,test')';
-        
-         %training (will write a wrapper later)   
-         [model]=MLC_train(X,Y,method);
-         %testing 
-         [conf{countTrial}{countCV}]=MLC_test(X,Y,Xt,model,method);
-         %Thresholding
-         [pred{countTrial}{countCV}]=Thresholding(conf{countTrial}{countCV},method.th);
-         %Evalution
-         [res{countTrial}{countCV}]=Evaluation(Yt,conf{countTrial}{countCV},pred{countTrial}{countCV});
+%CONDUCTEXPRIMENTS Legacy nested-cell outputs backed by mlc_run.
+%   res{trial}{fold} contains the original 15 fields. Optional outputs
+%   contain only the test rows in their original order.
+validateattributes(numTrial,{'numeric'},{'scalar','integer','positive','finite','real'});
+o=struct('methods',{{method}},'folds',numCV,'trials',1:double(numTrial),...
+    'verbose',false,'storePredictions',nargout>2,'storeScores',nargout>1);
+[~,~,v,info]=mlc_run(dataname,o);
+K=max(info.fold(:,1)); res=cell(numTrial,1);
+if nargout>1, conf=cell(numTrial,1); end
+if nargout>2, pred=cell(numTrial,1); end
+for r=1:numTrial
+    res{r}=cell(K,1);
+    if nargout>1, conf{r}=cell(K,1); end
+    if nargout>2, pred{r}=cell(K,1); end
+    for k=1:K
+        ix=info.fold(:,r)==k; col=(r-1)*K+k;
+        res{r}{k}=cell2struct(num2cell(v(2:end,col,1)),info.metrics(2:end),1);
+        if nargout>1, conf{r}{k}=info.scores{1,r}(ix,:); end
+        if nargout>2, pred{r}{k}=double(info.predictions{1,r}(ix,:)); end
     end
+end
 end

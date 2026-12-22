@@ -41,7 +41,6 @@ for countData=1:length(dataNames)
     Result{countData}=cell(length(methodSet),1);
     for countMethod=1:length(methodSet)
         method=methodSet{countMethod};
-        method.param{1}.dim=100;
         DispSelection;
         [res,conf,pred]=conductExpriments(method,numTrial,numCV,dataname);
         Result{countData}{countMethod}=res;
