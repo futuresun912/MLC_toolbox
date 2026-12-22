@@ -89,16 +89,24 @@ if ischar(value)
     if ~isempty(regexp(v,['^' number '$'],'once'))
         value=str2double(v);
     else
-        a=regexp(v,['^(numN|numF|numL)(?:([*/+-])(' number '))?$'],'tokens','once');
-        if isempty(a), error('MLCT:Dimension','Use a number or a size expression such as numF*0.5.'); end
-        q=struct('numN',n,'numF',d,'numL',L); value=q.(a{1});
-        if numel(a)>1 && ~isempty(a{2})
-            factor=str2double(a{3});
-            switch a{2}
+        % Read the fixed-width name and operator explicitly. Nested regexp
+        % tokens do not have consistent capture behavior across engines.
+        q=struct('numN',n,'numF',d,'numL',L);
+        if numel(v)<4 || ~isfield(q,v(1:4))
+            error('MLCT:Dimension','Expected numN, numF or numL.');
+        end
+        value=q.(v(1:4));
+        if numel(v)>4
+            if isempty(regexp(v(6:end),['^' number '$'],'once'))
+                error('MLCT:Dimension','Expected a numeric factor.');
+            end
+            factor=str2double(v(6:end));
+            switch v(5)
                 case '*', value=value*factor;
                 case '/', value=value/factor;
                 case '+', value=value+factor;
                 case '-', value=value-factor;
+                otherwise, error('MLCT:Dimension','Unsupported operator.');
             end
         end
     end
