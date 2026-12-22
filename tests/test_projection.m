@@ -19,10 +19,21 @@ for shape={[45 9],[12 27]}
         assert(norm(U'*G*U-eye(k),'fro')<1e-9);
         assert(norm(U-V*(V'*U),'fro')<1e-9 && norm(Z-C*U,'fro')<1e-9);
         [Z,U]=mlct_projection(X,Y,struct('dim','numL*0.5'),false);
-        assert(norm(U-P*(P'*U),'fro')<1e-9 && norm(Z-C*U,'fro')<1e-9);
+        assert(isequal(size(U),[d k]),'PCA dimension %d instead of %d.',size(U,2),k);
+        err=norm(U-P*(P'*U),'fro'); residual=norm(Z-C*U,'fro');
+        assert(err<1e-9 && residual<1e-9, ...
+            'PCA %d x %d, sparse %d, subspace %.3g, projection %.3g',n,d,sparseCase,err,residual);
+        assert(norm(U'*U-eye(k),'fro')<1e-9);
         [Z,U]=mlct_projection(X,Y,struct('dim',k,'gamma',0),true);
         assert(norm(Z'*Z-eye(k),'fro')<1e-8 && norm(Z-C*U,'fro')<1e-9);
     end
+end
+% A parsed expression must select exactly the same space as its value.
+expr={'numL / 2','numL - 3','numL*.5','numN/4','numF/9','numL+1','numL'};
+counts=[3 3 3 3 3 7 6];
+for j=1:numel(expr)
+    [~,U]=mlct_projection(X,Y,struct('dim',expr{j}),false);
+    assert(size(U,2)==counts(j));
 end
 for flag=[false true]
     [z,u]=mlct_projection(ones(9,4),ones(9,3),struct('dim',9),flag);
