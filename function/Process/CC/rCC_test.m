@@ -1,53 +1,47 @@
-function[conf,time]=rCC_test(X,Y,Xt,model,method)
-%% Input
-%X: Feature Matrix (NxF)
-%Y: Label   Matrix (NxL)
-%Xt:Feature Matrix (NtxF) for test data
-%model learned by rCC_train
-%% Output
-%conf: confidence values (Nt x L);
-%linear_svm does not return confidence value since LIBLINEAR does not
-%support it.
-%% Parameter
-%method.param{x}.th => thresholding method to obtain classification result
-%(option) if theere is not this, pass confidence values.
-%in the classification chain
-    %method.param{x}.th.type= Thresholding strategy
-    %method.param{x}.th.param= parameter for threshold.
-%% Reference (APA style from google scholar)
-% Read, J., Pfahringer, B., Holmes, G., & Frank, E. (2011). Classifier chains for multi-label classification. Machine learning, 85(3), 333.
-
-%%% Method 
-[numN,numF]=size(X);
-[numNL,numL]=size(Y);
-
-%% Initialization
-[numNt,~]=size(Xt);
-% to keep confidence value for the next generaltion
-conf=zeros(numNt,numL);
-time=cell(numL+1,1);
-time{end}=0;
-pred=conf;
-
-% use chainorder obtained by rCC_train
-chainorder=model{numL+1};
-for label=1:numL
-    %Don't make me say again, see rCC_train.m
-    if label >1
-        tmpXt=[Xt pred(:,chainorder(label-1))];
+function [conf,time] = rCC_test(X,Y,Xt,model,method)
+%RCC_TEST Use the previous score, or its thresholded decision if requested.
+%   Scores are returned in the original label order, not the chain order.
+timer=tic;
+order=model{end}; L=numel(order);
+time=repmat({0},L+1,1);
+if L==0, conf=zeros(size(Xt,1),0); return; end
+hard=isfield(method,'param') && ~isempty(method.param) && isfield(method.param{1},'th');
+ridge=strcmpi(method.base.name,'ridge');
+if ridge
+    % Keep support for previously saved, variable-length model cells.
+    root=order(1);
+    model{root}=[model{root};0];
+    W=[model{1:L}];
+    conf=ridge_test([],[],Xt,W(1:end-1,:),method);
+    parent=W(end,:);
+else
+    conf=zeros(size(Xt,1),L);
+end
+for k=1:L
+    j=order(k);
+    if ridge
+        if k>1, conf(:,j)=conf(:,j)+previous*parent(j); end
     else
-        tmpXt=Xt;
+        A=X; T=Xt;
+        if k>1
+            A=[X Y(:,order(k-1))]; T=[Xt previous];
+        end
+        conf(:,j)=feval([method.base.name '_test'],A,Y(:,j),T,model{j},method);
     end
-    %obtain confidence value from base classifier model 
-    [conf(:,chainorder(label)),time{chainorder(label)}]=feval([method.base.name,'_test'],X,Y,tmpXt,model{chainorder(label)},method);
-    %to keep next generation of inference
-    %not to pass confidence value
-    if isfield(method.param{1},'th')
-        %Call Thresholding 
-        [pred(:,chainorder(label))]=Thresholding(conf(:,chainorder(label)),method.param{1}.th);
-    else
-        pred(:,chainorder(label))=conf(:,chainorder(label));
+    if k<L
+        previous=conf(:,j);
+        if hard
+            th=method.param{1}.th;
+            if isfield(th,'param') && numel(th.param)==L
+                th.param=th.param(j);
+            end
+            if isempty(Y)
+                previous=Thresholding(previous,th);
+            else
+                previous=Thresholding(previous,th,Y(:,j));
+            end
+        end
     end
 end
-
-
+time{end}=toc(timer);
+end
