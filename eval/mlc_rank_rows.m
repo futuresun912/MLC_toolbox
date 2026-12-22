@@ -17,32 +17,61 @@ weight=1./log2(pos+1); ideal=cumsum(weight);
 hits=zeros(1,t); gain=zeros(1,t); ap=0; cov=0; pairs=0; eligible=0;
 % Bound sorted workspaces even when both inputs are sparse.
 step=max(1,floor(2^18/L));
+% Sparse scores and targets need only nonzero events and top-k work.
+compact=issparse(scores) && issparse(labels) && ...
+    nnz(labels)+nnz(scores)<numel(scores)/20;
+if compact
+    scores=scores'; labels=labels';
+    events=full(sum(scores~=0,1)+sum(labels,1));
+    step=max(1,floor(2^18/max([t events])));
+end
 for first=1:step:n
     ix=first:min(first+step-1,n); m=numel(ix);
-    block=full(scores(ix,:));
-    if any(~isfinite(block(:)))
-        error('MLC:Score','Every score must be finite.');
+    if compact
+        z=labels(:,ix); count=full(sum(z,1))';
+        [loss,p,j]=mlc_sparse_ranks(scores(:,ix),z);
+        if ~any(count), continue; end
+        keep=p<=t;
+        head=full(sparse(j(keep),p(keep),ones(nnz(keep),1),m,t));
+        % Positions arrive in rank order within each example. The ordinal
+        % number of each positive gives the numerator of its precision.
+        offsets=[0;cumsum(count)];
+        ordinal=(1:numel(j))'-offsets(j);
+        ap=ap+sum(accumarray(j,ordinal./p,[m 1])./max(1,count));
+        last=p(offsets(find(count)+1));
+        cov=cov+sum(last-1);
+        valid=count>0 & count<L;
+        wins=count(valid).*(L-count(valid))-loss(valid);
+    else
+        block=full(scores(ix,:));
+        if any(~isfinite(block(:)))
+            error('MLC:Score','Every score must be finite.');
+        end
+        [s,order]=sort(block,2,'descend');
+        z=full(labels(ix,:));
+        hit=z(bsxfun(@plus,(1:m)',(order-1)*m));
+        seen=cumsum(hit,2);
+        count=seen(:,end);
+        head=hit(:,pos);
+        ap=ap+sum(sum(bsxfun(@rdivide,hit.*seen,1:L),2)./max(1,count));
+        last=max(bsxfun(@times,hit,1:L),[],2);
+        cov=cov+sum(max(0,last-1));
+        % At each negative, count positives preceding the entire tie group.
+        % The count is monotone, so cummax fills all tied positions in a row.
+        valid=count>0 & count<L;
+        if any(valid)
+            prior=seen-hit;
+            prior(:,2:end)=prior(:,2:end).*(s(:,1:end-1)~=s(:,2:end));
+            better=sum(cummax(prior,2).*(~hit),2);
+            wins=better(valid);
+        end
     end
-    [s,order]=sort(block,2,'descend');
-    z=full(labels(ix,:));
-    hit=z(bsxfun(@plus,(1:m)',(order-1)*m));
-    seen=cumsum(hit,2);
-    count=seen(:,end);
-    hits=hits+sum(seen(:,pos),1);
-    gainAt=cumsum(bsxfun(@times,hit(:,pos),weight),2);
+    hits=hits+cumsum(sum(head,1));
+    gainAt=cumsum(bsxfun(@times,head,weight),2);
     denom=reshape(ideal(max(1,bsxfun(@min,count,pos))),m,t);
     gain=gain+sum(gainAt./denom,1);
-    ap=ap+sum(sum(bsxfun(@rdivide,hit.*seen,1:L),2)./max(1,count));
-    last=max(bsxfun(@times,hit,1:L),[],2);
-    cov=cov+sum(max(0,last-1));
-    % At each negative, count positives preceding the entire tie group.
-    % The count is monotone, so cummax fills all tied positions in a row.
-    valid=count>0 & count<L;
     if any(valid)
-        prior=seen-hit;
-        prior(:,2:end)=prior(:,2:end).*(s(:,1:end-1)~=s(:,2:end));
-        better=sum(cummax(prior,2).*(~hit),2);
-        pairs=pairs+sum(better(valid)./(count(valid).*(L-count(valid))));
+        pairs=pairs+sum(wins./(count(valid).*(L-count(valid))));
         eligible=eligible+nnz(valid);
     end
 end

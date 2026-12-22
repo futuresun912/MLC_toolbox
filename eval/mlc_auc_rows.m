@@ -8,9 +8,23 @@ if ~isequal(size(scores),size(labels))
     error('MLC:EvalSize','Labels and scores must have equal size.');
 end
 [n,L]=size(labels); step=max(1,floor(2^18/n));
+compact=issparse(scores) && issparse(labels) && ...
+    nnz(scores)+nnz(labels)<numel(scores)/20;
+if compact
+    events=full(sum(scores~=0,1)+sum(labels,1));
+    step=max(1,floor(2^18/max([1 events])));
+end
 total=0; used=0;
 for first=1:step:L
     ix=first:min(first+step-1,L);
+    if compact
+        loss=mlc_sparse_ranks(scores(:,ix),labels(:,ix));
+        p=full(sum(labels(:,ix),1))'; valid=p>0 & p<n;
+        pairs=p(valid).*(n-p(valid));
+        total=total+sum((pairs-loss(valid))./pairs);
+        used=used+nnz(valid);
+        continue
+    end
     block=full(scores(:,ix));
     if any(~isfinite(block(:)))
         error('MLC:Score','Every score must be finite.');
