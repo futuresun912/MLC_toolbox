@@ -1,70 +1,43 @@
-function[model,time]=MLCC_train(X,Y,method)
-%% Input
-%X: Feature Matrix (NxF)
-%Y: Label   Matrix (NxL)
-%method:
-%method.param{x}.ClsMethod
-%method.param{x}.numCls: number of label clusters
-%% Output
-%model: A learned model (cell(numL,1))
-%model{1:numL}: Larned classifier, corresponding to a label
-%% Reference (APA style from google scholar)
-%Meta-Label Classifier Chain
-%Sun, L., Kudo, M., & Kimura, K. (2016, August). A Scalable Clustering-Based Local Multi-Label Classification Method. In ECAI 2016: 22nd European Conference on Artificial Intelligence, 29 August-2 September 2016, The Hague, The Netherlands-Including Prestigious Applications of Artificial Intelligence (PAIS 2016) (Vol. 285, p. 261). IOS Press.
-
-%%% Method
-%% Initialization
-numCls=method.param{1}.numCls;
-if ischar(numCls)
-    eval(['numCls=',method.param{1}.numCls,';']);
-    numCls=ceil(numCls);
-end
-time=cell(numCls+1,1);
-tmptime=cputime;
-%Label Clustering
-switch method.param{1}.ClsMethod
-    case 'litekmeans'
-        [assign,~]=litekmeans(Y','MaxIter',20);
-    case 'SC'
-        if strcmpi(method.param{1}.sim.type,'CLMLC')
-            W=constructSimMat(X,Y,method.param{1});
-            [assign]=Spectral_Clustering(W,numCls,method.param{1});
-        else
-            method.param{1}.sim.type='Ins-nn';
-            W=constructSimMat(Y',X,method.param{1});
-            [assign]=Spectral_Clustering(W,numCls,method.param{1});
-        end
-    otherwise
-        error('%s is not supported',method.param{1}.ClsMethod);
-end
-
-%MLCC needs order of the classifier chain of meta-labels
-model=cell(numCls+2,1);
-%randomly obtain classifier chain (1-order)
-chainorder=randperm(numCls);
-%keep this at last cell of model
-model{numCls+1}=chainorder;
-model{numCls+2}=assign;
-%Learning model
-time{end}=cputime-tmptime;
-fprintf('CALL: %s\n',method.name{2});
-for Clscount=1:numCls
-    
-    if Clscount>1
-        %the parent meta-label 
-        ind= (assign==chainorder(Clscount-1));
-        %problem transformation, adding label info. to the feature
-        tmpX= [X Y(:,ind)];
-    else
-        % the first label does not have any parents. 
-        tmpX=X;
+function [model,time]=MLCC_train(X,Y,method)
+%MLCC_TRAIN Partition labels and fit a random first-order group chain.
+%   The two final model cells contain the chain order and label membership.
+%   Sun, Kudo and Kimura, A Scalable Clustering-Based Local Multi-Label
+%   Classification Method, ECAI 2016, pp. 261-268.
+timer=tic;
+p=method.param{1}; L=size(Y,2);
+k=mlc_cluster_count(p.numCls,L,'numL');
+if k==L
+    assign=(1:L)';
+elseif k==1
+    assign=ones(L,1);
+else
+    switch lower(p.ClsMethod)
+        case {'kmeans','litekmeans'}
+            A=double(Y');
+            assign=litekmeans(A,k,'Start',A(randperm(L,k),:),'MaxIter',20);
+        case {'sc','spectral_clustering'}
+            if isfield(p,'sim') && strcmpi(p.sim.type,'CLMLC')
+                W=constructSimMat(X,Y,p);
+            else
+                p.sim.type='Ins-nn';
+                W=constructSimMat(Y',X,p);
+            end
+            assign=Spectral_Clustering(W,k,p);
+        otherwise
+            error('MLC:LabelClusters','Unknown label clustering method.');
     end
-    %current meta-label
-    ind=(assign==chainorder(Clscount));
-    tmpY=Y(:,ind);
-    % CALL next model
-    [model{Clscount},time{Clscount}]=feval([method.name{2},'_train'],tmpX,tmpY,Popmethod(method));
+    [~,~,assign]=unique(assign(:));
+    k=max(assign);
 end
-
-
-
+order=randperm(k);
+model=cell(k+2,1); time=cell(k+1,1);
+model{end-1}=order; model{end}=assign;
+time{end}=toc(timer);
+next=Popmethod(method);
+for j=1:k
+    A=X;
+    if j>1, A=[X Y(:,assign==order(j-1))]; end
+    Z=Y(:,assign==order(j));
+    [model{j},time{j}]=feval([next.name{1} '_train'],A,Z,next);
+end
+end
