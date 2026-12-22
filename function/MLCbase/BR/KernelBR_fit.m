@@ -1,9 +1,10 @@
-function [model,diagnostics]=KernelBR_fit(X,Y,maxCenters,lambda)
+function [model,diagnostics]=KernelBR_fit(X,Y,maxCenters,lambda,calibration)
 %KERNELBR_FIT Fit a reusable nonlinear binary relevance model.
 %   model=KernelBR_fit(X,Y) takes N-by-D predictors and binary L-by-N labels.
 %   maxCenters (768) caps landmarks. lambda (.18) is the ridge penalty.
 %   [model,d] also returns landmark indices, the smoother diagonal and
-%   training-only calibration diagnostics. No training responses are
+%   training-only calibration diagnostics. The optional fifth argument
+%   contains BalancedBR calibration parameters. No training responses are
 %   required at prediction time. See also KernelBR_predict, KernelBR.
 validateattributes(X,{'numeric','logical'},{'real','2d','nonempty'});
 if issparse(X)
@@ -12,6 +13,7 @@ else
     validateattributes(X,{'numeric','logical'},{'finite'});
 end
 validateattributes(Y,{'numeric','logical'},{'real','2d','nonempty','binary','ncols',size(X,1)});
+if nargin<5, calibration=[]; end
 if nargin<3, maxCenters=768; end
 if nargin<4, lambda=.18; end
 validateattributes(maxCenters,{'numeric'},{'real','scalar','integer','positive','finite'});
@@ -47,29 +49,49 @@ reuse=(n==r && n<=step);
 if reuse, trainingGram=G; end
 % A small diagonal shift keeps duplicate landmarks numerically safe.
 G(1:r+1:end)=G(1:r+1:end)+1e-8;
-R=chol((G+G')/2,'lower'); clear G
-% Accumulate normal equations in blocks. Never store an N-by-N smoother.
-A=lambda*eye(r); B=zeros(r,size(Y,1));
-% Cache up to 64 MiB of whitened feature blocks for calibration. Retain
-% the stable two-stage Cholesky solve even if landmarks nearly coincide.
-cache=cell(1,min(ceil(n/step),floor(2^23/(r*step))));
-for first=1:step:n
-    q=first:min(first+step-1,n);
-    if reuse
-        F=R\trainingGram; clear trainingGram
+G=(G+G')/2;
+% With K the r-by-n kernel block matrix, the coefficients solve
+% (K*K' + lambda*G) * weights = K*Y'. For tall designs precondition
+% both sides with the symmetric map P below. It scales the constant
+% direction by 1/r and keeps the other directions unchanged. This
+% suppresses the kernel offset without changing the ridge estimator,
+% avoiding one triangular solve for each training block.
+fast=(n>=2*r && r>=16 && lambda>=.1);
+while true
+    if fast
+        A=lambda*project(project(G)');
+        A=(A+A')/2;
     else
-        F=R\kernelbr_block(model,X(q,:));
+        R=chol(G,'lower');
+        A=lambda*eye(r);
     end
-    A=A+F*F'; B=B+F*Y(:,q)';
-    block=(first-1)/step+1;
-    if block<=numel(cache), cache{block}=F; end
+    B=zeros(r,size(Y,1));
+    % Cache at most 64 MiB of transformed features for calibration.
+    cache=cell(1,min(ceil(n/step),floor(2^23/(r*step))));
+    for first=1:step:n
+        q=first:min(first+step-1,n);
+        if reuse
+            F=trainingGram; clear trainingGram
+        else
+            F=kernelbr_block(model,X(q,:));
+        end
+        if fast, F=project(F); else, F=R\F; end
+        A=A+F*F'; B=B+F*Y(:,q)';
+        block=(first-1)/step+1;
+        if block<=numel(cache), cache{block}=F; end
+    end
+    if ~fast, U=chol(A,'lower'); break; end
+    [U,flag]=chol(A,'lower');
+    if flag==0 && rcond(U)>1e-8, break; end
+    % Recompute in whitened coordinates on poorly conditioned designs.
+    fast=false;
 end
-U=chol(A,'lower'); W=U'\(U\B); clear A B
-% Fold whitening into the coefficients once, independently of test batches.
-testWeights=R'\W;
+W=U'\(U\B); clear A B G
+if fast, testWeights=project(W); else, testWeights=R'\W; end
 % Leave-one-response-out scores for this fixed training feature map.
 % With h_i the smoother diagonal, prediction without i is
 % (fitted_i - h_i y_i)/(1-h_i). No test label or test statistic is used.
+counts=[];
 grid=.05:.025:.55;
 tp=zeros(size(grid)); predicted=tp;
 if nargout>1, leverages=zeros(n,1); end
@@ -78,6 +100,8 @@ for first=1:step:n
     block=(first-1)/step+1;
     if block<=numel(cache)
         F=cache{block}; cache{block}=[];
+    elseif fast
+        F=project(kernelbr_block(model,X(q,:)));
     else
         % For all remaining blocks use raw kernel columns K. For these,
         % U\(R\K) = (R*U)\K. Both factors are lower triangular.
@@ -91,6 +115,10 @@ for first=1:step:n
     if nargout>1, leverages(q)=h(:); end
     labels=full(Y(:,q));
     z=bsxfun(@rdivide,W'*F-bsxfun(@times,h,labels),max(eps,1-h));
+    if ~isempty(calibration)
+        counts=br_cut_counts(counts,z,labels);
+        if nargout<2, continue; end
+    end
     % histc groups all candidates in one pass. The final bin is +Inf.
     bins=[grid Inf];
     positive=logical(labels);
@@ -108,6 +136,9 @@ micro=2*tp./max(1,nnz(Y)+predicted);
 best=find(micro==max(micro),1,'last');
 cut=grid(best);
 model.weights=testWeights;
+if ~isempty(calibration)
+    [cut,model.globalCut]=br_fit_cuts(counts,sum(Y,2),calibration);
+end
 model.threshold=cut;
 model.active=any(Y,2);
 model.constantOne=all(Y,2);
@@ -116,4 +147,10 @@ if nargout>1
     diagnostics=struct('centers',rows,'threshold',cut,'leverage',leverages,...
         'thresholds',grid,'looMicro',micro,'nonempty',model.nonempty);
 end
+end
+
+function Z=project(F)
+% Apply P = I - (1 - 1/r)*ones(r,r)/r without forming that matrix.
+r=size(F,1);
+Z=bsxfun(@minus,F,((1-1/r)/r)*sum(F,1));
 end

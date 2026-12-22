@@ -18,20 +18,10 @@ end
 n=size(T,1); L=size(model.weights,2);
 H=zeros(L,n);
 if nargout>1, S=zeros(L,n); end
-if model.nonempty, labels=find(model.active); end
 for first=1:step:n
     q=first:min(first+step-1,n);
     scores=model.weights'*kernelbr_block(model,double(T(q,:)));
-    scores(~model.active,:)=0; scores(model.constantOne,:)=1;
-    decisions=scores>=model.threshold;
-    if model.nonempty
-        empty=find(~any(decisions,1));
-        if ~isempty(empty)
-            % Never choose a label that was absent throughout training.
-            [~,j]=max(scores(labels,empty),[],1);
-            decisions(sub2ind(size(decisions),reshape(labels(j),1,[]),reshape(empty,1,[])))=true;
-        end
-    end
+    [decisions,scores]=br_decisions(model,scores);
     H(:,q)=decisions;
     if nargout>1, S(:,q)=scores; end
 end
