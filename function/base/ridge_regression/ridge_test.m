@@ -1,14 +1,10 @@
-function[conf,method,time]=ridge_test(X,Y,Xt,model,method)
-%X, Y and param are not needed for here (for K-nn classifiers)
-%Xt: Feature matrix of test instances (Nt x F)
-%model: learned by linear_svm_train
-%% Output
-%conf: confidence value of test instances for the label (Nt x1 real-value vector)
-%method: returns the same param
-%time: computation time for the prediction
-[numNt,numF]=size(Xt);
-time=cputime;
-% multiply the weight matrix (model)
-XXt=[ones(numNt,1),Xt];
-conf=XXt*model;
-time=cputime-time;
+function [conf,method,time] = ridge_test(~,~,Xt,model,method)
+%RIDGE_TEST Score one or more targets without appending a column of ones.
+%   Scores are unbounded regression outputs, with one row per test case.
+timer=tic;
+if size(Xt,2)+1~=size(model,1)
+    error('MLC:RidgeSize','The test design does not match the ridge weights.');
+end
+conf=bsxfun(@plus,double(Xt)*model(2:end,:),model(1,:));
+time=toc(timer);
+end
