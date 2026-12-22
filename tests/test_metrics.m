@@ -46,6 +46,23 @@ y=speye(513);
 r=Evaluation(y,y,y);
 assert(r.pre==1 && r.rank==1 && r.auc==1 && r.dcg5==1);
 
+% Check compact scoring with implicit zeros, negative scores, ties,
+% positive labels with zero score, and empty rows and columns.
+s=zeros(12,43); y=s;
+s(1,[4 9 38])=[-1 1 1]; s(2,23)=-1;
+s(3,[1 7 8])=[-1 -1 -1]; s(4,2)=2;
+y(1,[2 4 38])=1; y(2,[4 9 21 23])=1; y(3,[1 7 42])=1;
+expected=direct(y,s,s>0);
+compare(Evaluation(sparse(y),sparse(s),sparse(s>0)),expected);
+compare(Evaluation(sparse(y'),sparse(s'),sparse(s'>0)),direct(y',s',s'>0));
+compare(Evaluation(sparse(y),sparse(12,43),sparse(y)),direct(y,zeros(size(y)),y));
+s(9,41)=NaN;
+reject(@()Evaluation(sparse(y),sparse(s),sparse(y)));
+% A dense score buffer for this input alone would need 20 GB.
+z=speye(50000);
+r=Evaluation(z,z,z);
+assert(r.pre==1 && r.auc==1 && r.rank==1 && r.dcg5==1 && r.top1==1);
+
 assert(isequal(Thresholding([.5 .6]),[0 1]));
 assert(isequal(Thresholding([2 2],struct('param',[1.5;2])),[1 0]));
 t=struct('type','Rcut','param',2);

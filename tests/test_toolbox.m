@@ -5,7 +5,7 @@ saved=path; state=rng;
 restore=onCleanup(@()reset_session(saved,state)); %#ok<NASGU>
 addpath(root,fullfile(root,'tests'),fullfile(root,'function','util'));
 test_metrics(); test_ridge(); test_mlknn(); test_projection();
-test_clmlc();
+test_clmlc(); test_balanced_br();
 rng(12,'twister'); before=rng; original=path;
 [X,Y,fold,kind]=read_Data('flags',5);
 check=load(fullfile(root,'dataset','index','5-fold','flags.mat'));
@@ -48,6 +48,30 @@ for r=1:2
         assert(res{r}{k}.exact==v(2,(r-1)*5+k,1));
     end
 end
+% A logical mask denotes a held-out subset, including when stored sparsely.
+fixed=struct('data',sparse(X),'target',Y,'indices',fold(:,1)==1);
+runopts=struct('methods',{{'BR'}},'verbose',false,'storeScores',true);
+[~,~,u,logicalSplit]=mlc_run(fixed,runopts);
+assert(strcmp(logicalSplit.source,'fixed') && isequal(logicalSplit.fold,double(fixed.indices)));
+assert(norm(logicalSplit.scores{1}(fixed.indices,:)-info.scores{1}(fixed.indices,:),'fro')<1e-9);
+fixed.indices=sparse(double(fixed.indices));
+[~,~,w]=mlc_run(fixed,runopts);
+assert(isequaln(u(2:end),w(2:end)));
+fixed.data(1,1)=NaN; reject(@()mlc_run(fixed,runopts));
+for item={{'BR','KernelBR'},{'PCA','MLKNN','BR'},{'ECC','rCC','BR'}}
+    runopts.methods={item{1}};
+    reject(@()mlc_run('flags',runopts));
+end
+% Replay supplied IDs and reject conflicting or invalid split choices.
+replay=struct('methods',{{'BR'}},'verbose',false,'foldId',fold(:,1:2),'trials',[1 2]);
+[~,~,u,x]=mlc_run('flags',replay);
+assert(isequal(u(2:end,:),v(2:end,:,1)) && strcmp(x.source,'supplied'));
+assert(isequal(size(x.evalSeconds),[10 1]) && all(x.evalSeconds>=0));
+replay.splitSeed=1; reject(@()mlc_run('flags',replay));
+reject(@()mlc_run('image',struct('foldId',flipud(image.fold))));
+reject(@()mlc_run(d,struct('foldId',d.indices)));
+reject(@()mlc_run('flags',struct('foldId',ones(194,1))));
+reject(@()mlc_run('flags',struct('methods',{{{'BalancedBR','rCC'}}})));
 invalid=o; invalid.selector=@(A,B)ones(1,size(A,2));
 reject(@()mlc_run(d,invalid));
 reject(@()read_Data('image',5,1));
