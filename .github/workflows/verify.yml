@@ -11,9 +11,14 @@ jobs:
     runs-on: ubuntu-24.04
     timeout-minutes: 25
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+      # The bundled FastXML Tools gitlink has no .gitmodules entry.
+      # Fetch only this public revision, without credentials or submodules.
+      - name: Check out the tested revision
+        run: |
+          git init -q
+          git fetch --no-tags --depth=1 --no-recurse-submodules "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - uses: matlab-actions/setup-matlab@v3
       - uses: matlab-actions/run-command@v3
         with:
@@ -27,9 +32,14 @@ jobs:
       OPENBLAS_NUM_THREADS: '1'
       OMP_NUM_THREADS: '1'
     steps:
-      - uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+      # The bundled FastXML Tools gitlink has no .gitmodules entry.
+      # Fetch only this public revision, without credentials or submodules.
+      - name: Check out the tested revision
+        run: |
+          git init -q
+          git fetch --no-tags --depth=1 --no-recurse-submodules "$GITHUB_SERVER_URL/$GITHUB_REPOSITORY.git" "$GITHUB_SHA"
+          git checkout -q --detach FETCH_HEAD
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
       - run: |
           sudo apt-get -o Acquire::Retries=2 update -qq
           sudo apt-get -o Acquire::Retries=2 install -y --no-install-recommends octave
