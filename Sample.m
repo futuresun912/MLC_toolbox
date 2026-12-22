@@ -2,7 +2,7 @@
 % Edit methods to compare other pipelines, for example {'BR',{'PCA','rCC'}}.
 dataname='enron';
 numCV=5;
-options=struct('methods',{{'BR','KernelBR'}},'folds',numCV,...
+options=struct('methods',{{'BR','KernelBR','BalancedBR'}},'folds',numCV,...
     'storePredictions',true,'storeScores',true);
 [meanResults,standardErrors,foldResults,details]=mlc_run(dataname,options);
 % Each row corresponds to the original example, scored out of sample.

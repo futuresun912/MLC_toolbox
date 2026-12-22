@@ -5,6 +5,9 @@ function [mu,se,values,info]=mlc_run(dataset,opts)
 %   including decision rules. See info.metrics for the remaining row names.
 %   A custom dataset is struct('data',X,'target',Y','indices',foldId)
 %   with X N-by-D, Y N-by-L and one column of fold IDs per trial.
+%   A logical test mask or a 0/1 vector specifies a single holdout.
+%   Use opts.foldId on a named dataset to replay info.fold without
+%   loading the feature matrix by hand. Fixed partitions are protected.
 %   Use opts.metrics='core' for only exact, Hamming score, macro and micro F1.
 %   Results use stored trial 1 unless overridden. Output storage is opt-in.
 if nargin<1, dataset='flags'; end
@@ -22,18 +25,36 @@ if ~strcmp(which('Evaluation'),fullfile(root,'eval','Evaluation.m'))
     error('MLCT:Path','Another Evaluation.m takes precedence. Change the working directory.');
 end
 if isstruct(dataset)
-    if ~isscalar(dataset) || ~all(isfield(dataset,{'data','target','indices'})) || ~isempty(o.splitSeed)
-        error('MLCT:Input','Supply data, target and indices together without splitSeed.');
+    if ~isscalar(dataset) || ~all(isfield(dataset,{'data','target','indices'})) || ...
+            ~isempty(o.splitSeed) || ~isempty(o.foldId)
+        error('MLCT:Input','Supply data, target and indices together without splitSeed or foldId.');
     end
     X=dataset.data; target=dataset.target; ids=dataset.indices; source='supplied';
-    validateattributes(X,{'numeric','logical'},{'2d','real','nonempty','finite'});
+    validateattributes(X,{'numeric','logical'},{'2d','real','nonempty'});
+    if any(~isfinite(nonzeros_if_sparse(X)))
+        error('MLCT:Data','Features must be finite.');
+    end
     validateattributes(target,{'numeric','logical'},{'2d','real','nonempty','ncols',size(X,1)});
     if nnz(target)~=nnz(target==1)+nnz(target==-1)
         error('MLCT:Target','Expected binary targets.');
     end
+else
+    if ~isempty(o.foldId) && ~isempty(o.splitSeed)
+        error('MLCT:Split','Choose foldId or splitSeed, not both.');
+    end
+    [X,target,ids,source]=read_Data(dataset,o.folds,o.splitSeed);
+    if ~isempty(o.foldId)
+        if strcmp(source,'fixed') && (~isvector(o.foldId) || ~isequal(o.foldId(:),ids))
+            error('MLCT:Fixed','Cannot override a predefined train/test split.');
+        end
+        ids=o.foldId; source='supplied';
+    end
+end
+if strcmp(source,'supplied')
     if isvector(ids), ids=ids(:); end
+    if islogical(ids), ids=double(ids); end
     validateattributes(ids,{'numeric'},{'2d','nonempty','real','finite','nonnegative','integer','nrows',size(X,1)});
-    ids=double(ids);
+    ids=full(double(ids));
     active=unique(ids(:,1));
     if isequal(active,[0;1])
         source='fixed';
@@ -47,8 +68,6 @@ if isstruct(dataset)
             if ~isequal(unique(ids(:,i)),active), error('MLCT:Split','Inconsistent trial IDs.'); end
         end
     end
-else
-    [X,target,ids,source]=read_Data(dataset,o.folds,o.splitSeed);
 end
 if max(o.trials)>size(ids,2), error('MLCT:Trials','Requested an unavailable trial.'); end
 if ~isempty(o.featureCount) && o.featureCount>size(X,2)
@@ -65,6 +84,7 @@ values=zeros(1+numel(names),B,M);
 info.metrics=[{'seconds'} names]; info.methods=cell(1,M);
 info.trials=o.trials; info.fold=ids; info.source=source;
 info.seed=zeros(1,B); info.trainSeconds=zeros(B,M); info.testSeconds=zeros(B,M);
+info.evalSeconds=zeros(B,M);
 info.columns=cell(1,B); info.selectionSeconds=zeros(1,B);
 pipelines=cell(1,M);
 for i=1:M
@@ -104,7 +124,8 @@ for r=1:numel(o.trials)
                     ~isequal(size(h),size(Z)) || any(h(:)~=0 & h(:)~=1)
                 error('MLCT:Output','Invalid scores or predictions from %s.',info.methods{i});
             end
-            result=Evaluation(Z,s,h,o.metrics);
+            timer=tic; result=Evaluation(Z,s,h,o.metrics);
+            info.evalSeconds(b,i)=toc(timer);
             values(1,b,i)=info.trainSeconds(b,i)+info.testSeconds(b,i);
             for j=1:numel(names), values(1+j,b,i)=result.(names{j}); end
             if o.storePredictions, info.predictions{i,r}(te,:)=logical(h); end
@@ -123,7 +144,7 @@ end
 end
 
 function o=options(user)
-o=struct('folds',5,'trials',1,'seed',17,'splitSeed',[],'metrics','full',...
+o=struct('folds',5,'trials',1,'seed',17,'splitSeed',[],'foldId',[],'metrics','full',...
     'methods',{{'BR','KernelBR'}},'verbose',true,'storePredictions',false,...
     'storeScores',false,'selector',[],'featureCount',[],'paperRoot','');
 if ~isstruct(user) || ~isscalar(user), error('MLCT:Options','Expected a scalar options struct.'); end
@@ -164,6 +185,17 @@ else
         m.name={'Paper'}; m.param={struct('name',item{1},'root',paperRoot)};
     else
         m=SetALLParams(struct('name',{item}));
+    end
+end
+% Native terminal classifiers do not forward trailing stages. Reject such
+% pipelines instead of reporting scores for a method that never ran.
+for i=1:numel(m.name)-1
+    stage=m.name{i};
+    if any(strcmp(stage,{'BR','KernelBR','BalancedBR','MLKNN','rCC','Paper'}))
+        error('MLCT:Pipeline','%s must be the last stage. List separate methods in the outer cell array.',stage);
+    end
+    if ~any(strcmp(stage,{'PCA','OPLS','MLCC','CBMLC','CLMLC','ECC'}))
+        break % Other legacy wrappers manage their own stage structure.
     end
 end
 if ~isfield(m,'base'), m.base=struct('name','ridge','param',struct('lambda',.1)); end
