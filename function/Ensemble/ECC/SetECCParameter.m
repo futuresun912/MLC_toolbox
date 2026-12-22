@@ -1,7 +1,4 @@
-function[param]=SetECCParameter(pseudo)
-%SetHOMERParameter
-
-%Number of Clusters
-param.numM=10;
-%Clustering method
-
+function param=SetECCParameter(~)
+%SETECCPARAMETER Ten chains, all training rows and features by default.
+param=struct('numM',10,'numN','numN','numF','numF');
+end

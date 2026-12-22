@@ -1,58 +1,28 @@
-function[conf, time]=ECC_test(X,Y,Xt,model,method)
-%% Input
-%X: Feature Matrix (NxF)
-%Y: Label   Matrix (NxL)
-%Xt:Feature Matrix (NtxF) for test data
-%% Output
-%conf: confidence values (Nt x L);
-%linear_svm does not return confidence value since LIBLINEAR does not
-%support it.
-%% Option
-%method.param.numN  numN% instances are randomly sampled
-%method.param.numF  numF% fatures are randomly sampled
-%% Reference (APA style from google scholar)
-%Read, J., Pfahringer, B., Holmes, G., & Frank, E. (2011). Classifier chains for multi-label classification. Machine learning, 85(3), 333.
-
-%%% Method
-if length(method.name) <2
-     warning('on next method, CC must be selected, we use rCC\n')
-     method.name{2}='rCC';
-     method.param{2}='none';
-else
-    if strcmpi(method.name{2},'rCC')
-        % destructive and re-consider this implementation
-        warning('rCC must be selected, we use rCC\n')
-        method.name{2}='rCC';
+function [conf,time] = ECC_test(X,Y,Xt,model,method)
+%ECC_TEST Average chain scores in the original Ntest-by-L label space.
+%   A member casts a zero vote for each label absent from its training rows.
+m=numel(model)/3;
+chain=ecc_chain(method);
+conf=zeros(size(Xt,1),size(Y,2));
+time=cell(m+1,1); time{end}=0;
+for i=1:m
+    timer=tic;
+    rows=model{i+m}; cols=model{i+2*m};
+    Z=Y(rows,:); active=any(Z,1);
+    if strcmpi(chain.base.name,'ridge')
+        A=[]; % coefficients suffice for prediction
+    else
+        A=X(rows,cols);
     end
+    member=chain;
+    if isfield(chain.param{1},'th') && isfield(chain.param{1}.th,'param') ...
+            && numel(chain.param{1}.th.param)==size(Y,2)
+        member.param{1}.th.param=chain.param{1}.th.param(active);
+    end
+    Z=Z(:,active); T=Xt(:,cols);
+    time{end}=time{end}+toc(timer);
+    [scores,time{i}]=rCC_test(A,Z,T,model{i},member);
+    if any(active), conf(:,active)=conf(:,active)+scores; end
 end
-
-
-%% initialization
-[numN,numF]=size(X);
-[numNL,numL]=size(Y);
-[numNt,~]=size(Xt);
-numM=method.param{1}.numM;
-time=cell(numM+1,1);
-time{end}=0;
-conf=zeros(numNt,numL); 
-
-
-for i=1:numM
-    % recall sampled instances and features
-    tmpX=X(model{i+numM},model{i+numM*2});
-    tmpY=Y(model{i+numM},:);
-    % use sampled fetaures
-    tmpXt=Xt(:,model{i+numM*2});
-    nzeroLabelind=(sum(tmpY)>0);
-    tmpY=tmpY(:,nzeroLabelind);
-    %Call Next model, rCC 
-    [tmpconf,time{i}]=feval([method.name{2},'_test'],tmpX,tmpY,tmpXt,model{i},Popmethod(method));
-    % summation
-    tmpconf
-    conf(:,nzeroLabelind)=conf(:,nzeroLabelind)+tmpconf(:,nzeroLabelind);
+conf=conf/m;
 end
-% divide by the total ensemble to obtain ratio
-conf=conf./ numM;
-
-
-
