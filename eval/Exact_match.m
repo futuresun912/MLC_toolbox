@@ -1,16 +1,8 @@
-function ExactMatch = Exact_match(Pre_Labels,test_target)
-
-
-[num_label,num_instance] = size(Pre_Labels);
-match_pairs = 0;
-
-for i = 1:num_instance
-    if sum(Pre_Labels(:,i) == test_target(:,i))==num_label
-        match_pairs = match_pairs + 1;
-    end
+function score=Exact_match(Pre_Labels,test_target)
+%EXACT_MATCH Fraction of examples with all labels correct. L-by-N inputs.
+a=mlc_eval_labels(test_target); b=mlc_eval_labels(Pre_Labels);
+if ~isequal(size(a),size(b))
+    error('MLC:EvalSize','Labels and predictions must have equal size.');
 end
-
-ExactMatch = match_pairs/num_instance;
-
+score=1-nnz(any(a~=b,1))/size(a,2);
 end
-

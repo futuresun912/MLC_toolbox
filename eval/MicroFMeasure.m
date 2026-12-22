@@ -1,23 +1,8 @@
-
-function MicroF1Measure=MicroFMeasure(test_targets,predict_targets)
-% syntax
-%   MicroF1Measure=MicroFMeasure(test_targets,predict_targets)
-%
-% Input
-%   test_targets        - L x num_test data matrix of groundtruth labels
-%   predict_targets     - L x num_test data matrix of predicted labels
-%
-% Output
-%   MicroF1Measure
-
-    test_targets=double(test_targets==1);
-    predict_targets=double(predict_targets==1);
-    [L,num_test]=size(test_targets);
-    groundtruth=reshape(test_targets,1,L*num_test);
-    predict=reshape(predict_targets,1,L*num_test);
-    intersection=groundtruth*predict';
-    precision = intersection/sum(predict);
-    recall = intersection/sum(groundtruth);
-    MicroF1Measure=2*precision*recall/(precision+recall);
-    
+function f=MicroFMeasure(test_targets,predict_targets)
+%MICROFMEASURE Pooled F1 with zero for no positive truth or prediction.
+a=mlc_eval_labels(test_targets); b=mlc_eval_labels(predict_targets);
+if ~isequal(size(a),size(b))
+    error('MLC:EvalSize','Labels and predictions must have equal size.');
+end
+f=2*nnz(a & b)/max(1,nnz(a)+nnz(b));
 end
