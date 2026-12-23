@@ -49,7 +49,15 @@ model.step=step;
 [G,model]=kernelbr_block(model,X(rows,:),n==r);
 % All training rows are landmarks on small datasets. Reuse this exact Gram.
 reuse=(n==r && n<=step);
-if reuse, trainingGram=G; end
+% When landmarks account for a substantial part of the training set,
+% reuse their raw kernel columns before adding the numerical shift.
+% Bound this extra copy of the landmark Gram at 8 MiB.
+share=n>r && n<=4*r && r<=1024;
+if reuse || share, trainingGram=G; end
+if share
+    landmark=zeros(1,n);
+    landmark(rows)=1:r;
+end
 % A small diagonal shift keeps duplicate landmarks numerically safe.
 G(1:r+1:end)=G(1:r+1:end)+1e-8;
 G=(G+G')/2;
@@ -77,6 +85,14 @@ while true
         q=first:min(first+step-1,n);
         if reuse
             F=trainingGram; clear trainingGram
+        elseif share
+            cols=landmark(q);
+            fresh=cols==0;
+            F=zeros(r,numel(q));
+            if any(~fresh), F(:,~fresh)=trainingGram(:,cols(~fresh)); end
+            if any(fresh)
+                F(:,fresh)=kernelbr_block(model,X(q(fresh),:));
+            end
         else
             F=kernelbr_block(model,X(q,:));
         end
@@ -95,7 +111,7 @@ while true
     % Recompute in whitened coordinates on poorly conditioned designs.
     fast=false;
 end
-W=U'\(U\B); clear A B G
+W=U'\(U\B); clear A B G trainingGram
 if fast, testWeights=project(W); else, testWeights=R'\W; end
 % Leave-one-response-out scores for this fixed training feature map.
 % With h_i the smoother diagonal, prediction without i is

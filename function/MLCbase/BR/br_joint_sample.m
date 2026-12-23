@@ -16,6 +16,9 @@ end
 if isfield(o,'supportPower')
     validateattributes(o.supportPower,{'numeric'},{'scalar','real','finite','>=',0,'<=',2});
 end
+if isfield(o,'f1Blend')
+    validateattributes(o.f1Blend,{'numeric'},{'scalar','real','finite','>=',0,'<=',1});
+end
 validateattributes(o.ridge,{'numeric'},{'scalar','real','positive','finite'});
 validateattributes(o.betas,{'numeric'},{'vector','real','finite','nonempty','positive'});
 validateattributes(o.bonuses,{'numeric'},{'vector','real','finite','nonempty','nonnegative'});

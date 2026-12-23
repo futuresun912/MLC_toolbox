@@ -31,13 +31,19 @@ else
     end
     clear G B
     step=max(1,floor(2^20/max(L,d+1)));
+    [sample,loo]=br_joint_sample(p,n,L);
+    % The ridge coefficients use the complete fold. Only the selected
+    % rows require leave-one-response-out predictions for joint fitting.
+    subset=~isempty(sample) && numel(sample)<n;
+    if subset, A=A(sample,:); end
+    m=size(A,1);
     leverages=br_leverage(A,R,step);
     if issparse(A), A=A'; WT=W'; end
-    [sample,loo]=br_joint_sample(p,n,L);
     counts=[];
-    for start=1:step:n
-        q=start:min(n,start+step-1);
-        labels=full(double(Y(q,:)))';
+    for start=1:step:m
+        q=start:min(m,start+step-1);
+        if subset, rows=sample(q); else, rows=q; end
+        labels=full(double(Y(rows,:)))';
         h=leverages(q)';
         if issparse(A)
             score=WT*A(:,q);
@@ -45,7 +51,9 @@ else
             score=(A(q,:)*W)';
         end
         z=bsxfun(@rdivide,score-bsxfun(@times,h,labels),max(eps,1-h));
-        if ~isempty(sample)
+        if subset
+            loo(:,q)=z;
+        elseif ~isempty(sample)
             take=sample>=start & sample<=q(end);
             loo(:,take)=z(:,sample(take)-start+1);
         else

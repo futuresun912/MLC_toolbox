@@ -4,7 +4,7 @@ function G=br_unit_gram(A)
 %   multiply bounded dense feature panels by sparse columns, accumulating
 %   each inner product in row order. Mirror the opposite triangle.
 [n,d]=size(A);
-if ~issparse(A) || d<256 || n>32*d || nnz(A)<.03*numel(A)
+if ~issparse(A) || d<256 || n>64*d || nnz(A)<.03*numel(A)
     G=full(A'*A);
     return
 end

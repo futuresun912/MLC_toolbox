@@ -14,8 +14,15 @@ else
     n=size(Xt,1); conf=zeros(n,size(model.weights,2)); pred=conf;
     for start=1:step:n
         q=start:min(n,start+step-1);
-        scores=br_unit_design(Xt(q,:))*model.weights;
-        [h,s]=br_decisions(model,scores');
+        A=br_unit_design(Xt(q,:));
+        % For sparse inputs, accumulate all label scores for one row
+        % at a time, as in the training-fold prediction pass.
+        if issparse(A)
+            scores=model.weights'*A';
+        else
+            scores=(A*model.weights)';
+        end
+        [h,s]=br_decisions(model,scores);
         conf(q,:)=s'; pred(q,:)=h';
     end
 end

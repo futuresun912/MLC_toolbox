@@ -23,7 +23,6 @@ if ~isempty(cols)
 end
 % Respect constant columns during both calibration and prediction.
 Z(~model.active,:)=0; Z(model.constantOne,:)=1;
-counts=br_cut_counts([],Z,Y);
 % Evaluate candidate cutoffs and bonuses on held-out groups. Their labels
 % do not enter that group's thresholds, pattern counts or support weights.
 % Only the decision search is split here. The score map stays fixed.
@@ -32,6 +31,7 @@ if o.maxSets==0, bonuses=0; end
 weights=double(o.weights(:))/sum(double(o.weights(:)));
 utility=zeros(numel(betas),numel(bonuses));
 m=min([n 4096 max(3,floor(2^20/L))]);
+[counts,bins]=joint_counts(Z,Y,m);
 % Each validation fold removes counts from a common list of keys. A key
 % represents a binary pattern only, never a statistic fitted to validation.
 [first,group,freq]=pattern_index(Y,any(bonuses));
@@ -39,7 +39,12 @@ empty=~any(Y,1);
 for fold=1:3
     val=fold:3:m;
     truth=logical(Y(:,val)); scores=Z(:,val);
-    part=br_cut_counts([],scores,truth);
+    if isempty(bins)
+        part=br_cut_counts([],scores,truth);
+    else
+        rows=(fold-1)*L+(1:L);
+        part=struct('grid',counts.grid,'tp',bins.tp(rows,:),'predicted',bins.predicted(rows,:));
+    end
     part.tp=counts.tp-part.tp;
     part.predicted=counts.predicted-part.predicted;
     positives=sum(truth,2);
@@ -64,13 +69,44 @@ p.beta=betas(b);
 model.decision=struct('betas',betas,'bonuses',bonuses,'utility',utility,...
     'beta',p.beta,'bonus',bonuses(j),'rows',n,'validationRows',m);
 if adaptive, model.decision.contextWeight=alpha; end
-if isfield(o,'tailSupport') && o.tailSupport>0
+limit=0;
+if isfield(o,'tailSupport'), limit=double(o.tailSupport); end
+if isfield(o,'f1Blend') && o.f1Blend>0
     original=model.threshold;
-    model.threshold=br_tail_cuts(original,counts,Z,Y,support,fullSupport,double(o.tailSupport));
+    model.threshold=br_f1_cuts(original,counts,Z,Y,support,fullSupport,limit,...
+        double(o.f1Blend),double(p.rareCount));
+    model.decision.f1Labels=find(model.threshold~=original);
+end
+if limit>0
+    original=model.threshold;
+    model.threshold=br_tail_cuts(original,counts,Z,Y,support,fullSupport,limit);
     model.decision.adjustedLabels=find(model.threshold<original);
 end
 if bonuses(j)>0
     model.sets=dictionary(Y,support,o.maxSets,first,freq,n,power);
+end
+end
+
+function [counts,bins]=joint_counts(Z,Y,m)
+% The first m columns are assigned round-robin to three validation folds.
+% Stack triples so one histogram gives per-fold bins, including a
+% zero-padded last triple. Zero entries never reach the smallest cutoff.
+L=size(Y,1);
+% Keep extra bins and slices bounded on very wide problems.
+if L>512
+    counts=br_cut_counts([],Z,Y); bins=[]; return
+end
+z=Z(:,1:m); y=Y(:,1:m);
+last=3*ceil(m/3);
+if last>m
+    z(:,last)=0; y(:,last)=0;
+end
+bins=br_cut_counts([],reshape(z,3*L,[]),reshape(y,3*L,[]));
+counts=struct('grid',bins.grid,...
+    'tp',reshape(sum(reshape(bins.tp,L,3,[]),2),L,[]),...
+    'predicted',reshape(sum(reshape(bins.predicted,L,3,[]),2),L,[]));
+if m<size(Y,2)
+    counts=br_cut_counts(counts,Z(:,m+1:end),Y(:,m+1:end));
 end
 end
 
@@ -120,24 +156,33 @@ sets.weight=max(1,(mean(support)+1)./(support+1)).^power;
 end
 
 function q=decision_grid(H,S,threshold,Y,positives,sets,bonuses,weights)
-% Only updated columns can change the independent classifier's counts.
-N=size(Y,2); B=numel(bonuses);
-wrong=any(H~=Y,1);
-baseTP=sum(H & Y,2);
-baseDen=positives+sum(H,2);
-cols=ones(1,B);
-tp=baseTP(:,cols); den=baseDen(:,cols);
-miss=nnz(wrong)*cols;
-cache=[];
-if ~isempty(sets.patterns)
-    for j=1:B
-        if bonuses(j)==0, continue; end
-        [P,cache,use]=br_set_decode(S,threshold,H,sets,bonuses(j),cache);
-        if ~any(use), continue; end
-        pred=P(:,use); z=Y(:,use); base=H(:,use);
-        miss(j)=miss(j)+nnz(any(pred~=z,1))-nnz(wrong(use));
-        tp(:,j)=tp(:,j)+sum(pred & z,2)-sum(base & z,2);
-        den(:,j)=den(:,j)+sum(pred,2)-sum(base,2);
+[L,N]=size(Y); B=numel(bonuses);
+if B>1 && ~isempty(sets.patterns) && N*B*max(L,size(sets.patterns,2))<=2^18
+    % Small grids fit in memory together. Reduce all bonuses in one pass.
+    P=br_set_decode(S,threshold,H,sets,bonuses);
+    miss=reshape(sum(any(P~=Y,1),2),1,B);
+    tp=reshape(sum(P&Y,2),L,B);
+    den=positives+reshape(sum(P,2),L,B);
+else
+    % On larger grids stream one bonus at a time, updating only the
+    % columns where a pattern replaced the independent decision.
+    wrong=any(H~=Y,1);
+    baseTP=sum(H & Y,2);
+    baseDen=positives+sum(H,2);
+    cols=ones(1,B);
+    tp=baseTP(:,cols); den=baseDen(:,cols);
+    miss=nnz(wrong)*cols;
+    cache=[];
+    if ~isempty(sets.patterns)
+        for j=1:B
+            if bonuses(j)==0, continue; end
+            [P,cache,use]=br_set_decode(S,threshold,H,sets,bonuses(j),cache);
+            if ~any(use), continue; end
+            pred=P(:,use); z=Y(:,use); base=H(:,use);
+            miss(j)=miss(j)+nnz(any(pred~=z,1))-nnz(wrong(use));
+            tp(:,j)=tp(:,j)+sum(pred & z,2)-sum(base & z,2);
+            den(:,j)=den(:,j)+sum(pred,2)-sum(base,2);
+        end
     end
 end
 tp=2*tp;
