@@ -82,6 +82,49 @@ assert(isequal(check.fold,info.fold))
 - For either map, the fit estimates leave-one-response-out scores on the training rows. A pooled cutoff and one cutoff per label maximize F-beta on a grid from 0.05 to 0.65 in steps of 0.01. Ties favor higher cutoffs. With `s` training positives the local weight is `shrink*s/(s+rareCount)`, or zero if no candidate recovers a positive. The defaults are `beta=0.85`, `shrink=0.5` and `rareCount=20`. Calibration precedes the nonempty safeguard and never uses held-out labels. Ranking metrics use the original scores.
 - To change these settings, use `addAllpath`, then `m=SetALLParams(struct('name',{{'BalancedBR'}}))`, edit `m.param{1}` and pass `o.methods={m}`. Keep tuning inside the training data. Terminal classifiers such as BR cannot be followed by another classifier in the same pipeline.
 
+## Choosing between set accuracy and Micro-F1
+
+Try **SetGCV** when the whole label set must match or when each label should contribute equally to F1. Start with **F1GCV** when pooled Micro-F1 matters most. Both are optional toolbox extensions and share the continuous scores of JointGCV. The default methods stay the same.
+
+~~~matlab
+o = struct('methods',{{'F1GCV','SetGCV'}},'trials',6,'storeScores',true);
+[mu,~,~,info] = mlc_run('yeast',o);
+assert(isequaln(info.scores{1},info.scores{2}))
+d = info.decision{1,2};
+disp(d.raisedLabels)    % Higher thresholds in the last calibration step
+disp(d.loweredLabels)   % Lower thresholds in that step
+~~~
+
+SetGCV starts with the F1GCV configuration below and sets `joint.weights=[2 1 2 4]` and `joint.balanceSupport=true`. This doubles the weight on exact match in the three-way decision search. After the F1 and rare-label steps, [support calibration](function/MLCbase/BR/br_support_cuts.m) compares predicted positives with observed positives in the training calibration sample. It only changes nonconstant labels with more than 20 positives in the full training fold.
+
+- **Too few predictions.** The target is the observed positive count times `min(.75,2*sqrt(density))`, where density is the fraction of positive label entries. Try the highest grid cutoff reaching this target, or the lowest cutoff if none reaches it. Require extra true positives, no decrease in per-label F1 and a minimum precision on the added predictions.
+- **Too many predictions.** For predicted count `v` and observed count `s`, try raising the cutoff by `.2*(v-s)/(v+s)`, rounded to the calibration grid. Accept only if it reduces the count, preserves pooled F1 for that move and costs at most 0.05 in per-label F1.
+
+These checks use independent calibration decisions before the nonempty and set rules. The change in search weights can affect any label. There is no guarantee on test performance.
+
+### Paired comparison with F1GCV
+
+[Per-fold data](tests/set_results.csv) contain SetGCV on 451 splits and the trial 6 F1GCV reference from [961acd6](https://github.com/futuresun912/MLC_toolbox/tree/961acd6148f9800dff33d8ee51c27a45c4ae2a55). Trials 1 and 5 reuse [earlier F1GCV results](tests/f1_results.csv). Trial 1 informed development. Trial 6 evaluates the frozen rule on different partitions of the same 30 datasets. Image has one fixed split in trial 1 only. The table averages folds within datasets and weights datasets equally.
+
+| Trial | Preset | Exact match | Macro-F1 | Micro-F1 | Hamming score | Label AUC |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | F1GCV | 0.20248 | 0.32293 | 0.52199 | 0.93806 | 0.82305 |
+| 1 | SetGCV | 0.20831 | 0.33266 | 0.52026 | 0.93876 | 0.82305 |
+| 5 | F1GCV | 0.18868 | 0.31294 | 0.51734 | 0.94086 | 0.82292 |
+| 5 | SetGCV | 0.19342 | 0.32359 | 0.51522 | 0.94079 | 0.82292 |
+| 6 | F1GCV | 0.19066 | 0.31218 | 0.51785 | 0.94171 | 0.82289 |
+| 6 | SetGCV | 0.19626 | 0.32242 | 0.51616 | 0.94182 | 0.82289 |
+
+In trial 6, SetGCV improved exact match on 22 datasets and Macro-F1 on 27. Micro-F1 fell on 23. Rare Macro-F1 moved from 0.08669 to 0.08645 across the 22 eligible datasets. CAL500 and Yeast gained 1.02 and 1.06 percentage points in Macro-F1. Exact match stayed at zero on CAL500 and fell by 0.17 points on Yeast. Combining the ten Corel16k variants into one group and the five RCV1 variants into another gave gains of 0.47 points in exact match and 0.96 in Macro-F1 across 17 groups. Micro-F1 fell by 0.10 points. All 11 ranking measures and selected penalties matched on every split.
+
+### Calibration and fit time
+
+The kernel fit reuses the selected Cholesky solve. Tall sparse linear fits can reuse the triangular inverse from GCV. Small validation grids share score and fallback calculations across beta and bonus choices. Larger grids stream the candidates. The calibration steps pass the updated counts forward to avoid scanning the same scores again.
+
+[Calibration only](tests/calibration_timings.csv) used identical leave-one-response-out inputs across 15 datasets. F1GCV fell from 3.450 s to 2.867 s (16.9% less time, faster on 13 datasets). SetGCV took 2.991 s. [Training plus prediction](tests/set_timings.csv) covered 11 datasets. F1GCV fell from 4.626 s to 4.459 s (3.6% less time, faster on 9). All 677,089 decisions and continuous scores matched the previous F1GCV implementation. SetGCV took 4.593 s.
+
+Both timing experiments used trial 1, fold 1, GNU Octave 9.4.0 and one BLAS thread. We rotated the three variants after warm-up and summed per-dataset medians of three runs. Shared CPU load can affect these measurements. The larger accuracy experiments ran concurrently and should not be used for timing.
+
 ## Keeping JointGCV rankings while tuning F1
 
 Use the optional `F1GCV` preset to adjust binary decisions with the same scores as `JointGCV`. The default methods and earlier presets are unchanged.
@@ -347,6 +390,13 @@ benchmark_gcv('gcv-trial1.csv',{'flags','image'},1)
 % benchmark_adaptive('f1-trial5.csv',[],5,{'JointGCV','AdaptiveGCV','F1GCV'})
 % benchmark_adaptive_time('f1-time.csv','/absolute/path/to/8d16941',[],'F1GCV')
 % Compare against a local checkout of 5b93350
+% Use the previous revision for the trial 6 reference and timing checks.
+% benchmark_adaptive('set1.csv',[],1,'SetGCV')
+% benchmark_adaptive('set5.csv',[],5,'SetGCV')
+% benchmark_adaptive('set6.csv',[],6,'SetGCV')
+% benchmark_adaptive('reference6.csv',[],6,'F1GCV')  % Run at 961acd6
+% benchmark_calibration_time('cal.csv','/absolute/path/to/961acd6')
+% benchmark_adaptive_time('set-time.csv','/absolute/path/to/961acd6',[],'SetGCV')
 % benchmark_br_pair('fit.csv','/absolute/path/to/old',{'flags','scene'},'eval.csv')
 % benchmark_kernel_pair('scene','/absolute/path/to/previous/MLC_toolbox')
 benchmark_toolbox('enron',{'BR','KernelBR'},tempname,'full')
