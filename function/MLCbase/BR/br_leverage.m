@@ -1,4 +1,4 @@
-function h=br_leverage(A,R,step)
+function h=br_leverage(A,R,step,U)
 %BR_LEVERAGE Diagonal of A/(R'*R)*A' for row-normalized ridge BR.
 %   A is the training design and R the upper Cholesky factor of the
 %   regularized Gram. Keep each dense work block within the fit budget.
@@ -8,7 +8,9 @@ h=zeros(n,1);
 % columns of A' costs O(p^3 + p*nnz(A)) instead of O(n*p^2).
 % Reuse the factor only when tall enough to amortize its setup.
 if issparse(A) && n>=4*p && nnz(A)<.06*numel(A)
-    U=inv(R)'; %#ok<MINV>
+    % GCV may already have this inverse from its effective degrees of freedom.
+    if nargin<4 || isempty(U), U=inv(R); end %#ok<MINV>
+    U=U';
     T=A';
     for first=1:step:n
         q=first:min(n,first+step-1);

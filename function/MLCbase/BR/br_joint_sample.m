@@ -7,8 +7,10 @@ validateattributes(o,{'struct'},{'scalar'});
 for key={'maxContext','maxSets'}
     validateattributes(o.(key{1}),{'numeric'},{'scalar','integer','nonnegative','finite','real'});
 end
-if isfield(o,'adaptive')
-    validateattributes(o.adaptive,{'logical','numeric'},{'scalar','binary'});
+for key={'adaptive','balanceSupport'}
+    if isfield(o,key{1})
+        validateattributes(o.(key{1}),{'logical','numeric'},{'scalar','binary'});
+    end
 end
 if isfield(o,'tailSupport')
     validateattributes(o.tailSupport,{'numeric'},{'scalar','integer','nonnegative','finite','real'});

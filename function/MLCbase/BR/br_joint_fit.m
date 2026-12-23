@@ -53,13 +53,42 @@ for fold=1:3
     subset=freq;
     if ~isempty(freq), subset=freq-accumarray(group(val),1,size(freq)); end
     sets=dictionary(Y,s,o.maxSets,first,subset,nt,power);
-    layer=struct('active',s>0,'constantOne',s==nt,'nonempty',nnz(empty)==nnz(empty(val)));
+    % All betas share the same fold-specific constant columns. For a
+    % nonempty training fold, compute each fallback label just once.
+    scores(s==0,:)=0; scores(s==nt,:)=1;
+    fallback=[];
+    if nnz(empty)==nnz(empty(val))
+        active=find(s>0);
+        [~,top]=max(scores(active,:),[],1);
+        fallback=reshape(active(top),1,[])+L*(0:numel(val)-1);
+    end
     cuts=br_fit_cuts(part,s,p,betas);
-    for b=1:numel(betas)
-        layer.threshold=cuts(:,b);
-        [H,S]=br_decisions(layer,scores);
-        q=decision_grid(H,S,layer.threshold,truth,positives,sets,bonuses,weights);
-        utility(b,:)=utility(b,:)+numel(val)/m*q;
+    % Flatten (example, beta) into columns, then treat bonuses as pages.
+    % Without recurring sets every bonus has the same utility.
+    grid=bonuses;
+    if isempty(sets.patterns), grid=0; end
+    pages=numel(betas)*numel(grid)*numel(val);
+    if pages*max(L,size(sets.patterns,2))<=2^18
+        D=reshape(scores-reshape(cuts,L,1,[]),L,[]);
+        H=D>=0;
+        if ~isempty(fallback)
+            ids=fallback(:)+L*numel(val)*(0:numel(betas)-1);
+            H(ids(~any(H,1)))=true;
+        end
+        P=br_set_decode(D,0,H,sets,grid);
+        P=reshape(P,L,numel(val),[]);
+        miss=reshape(sum(any(P~=truth,1),2),1,[]);
+        tp=reshape(sum(P & truth,2),L,[]);
+        den=positives+reshape(sum(P,2),L,[]);
+        q=objective(miss,tp,den,L,numel(val),weights);
+        utility=utility+numel(val)/m*reshape(q,numel(betas),[]);
+    else
+        for b=1:numel(betas)
+            H=bsxfun(@ge,scores,cuts(:,b));
+            if ~isempty(fallback), H(fallback(~any(H,1)))=true; end
+            q=decision_grid(H,scores,cuts(:,b),truth,positives,sets,grid,weights);
+            utility(b,:)=utility(b,:)+numel(val)/m*q;
+        end
     end
 end
 [~,idx]=max(utility(:));
@@ -71,16 +100,26 @@ model.decision=struct('betas',betas,'bonuses',bonuses,'utility',utility,...
 if adaptive, model.decision.contextWeight=alpha; end
 limit=0;
 if isfield(o,'tailSupport'), limit=double(o.tailSupport); end
+balance=isfield(o,'balanceSupport') && o.balanceSupport;
 if isfield(o,'f1Blend') && o.f1Blend>0
     original=model.threshold;
-    model.threshold=br_f1_cuts(original,counts,Z,Y,support,fullSupport,limit,...
+    [model.threshold,hits,votes]=br_f1_cuts(original,counts,Z,Y,support,fullSupport,limit,...
         double(o.f1Blend),double(p.rareCount));
     model.decision.f1Labels=find(model.threshold~=original);
+elseif limit>0 || balance
+    H=bsxfun(@ge,Z,model.threshold);
+    hits=sum(H & Y,2); votes=sum(H,2);
 end
 if limit>0
     original=model.threshold;
-    model.threshold=br_tail_cuts(original,counts,Z,Y,support,fullSupport,limit);
+    [model.threshold,hits,votes]=br_tail_cuts(original,counts,Z,Y,support,fullSupport,limit,hits,votes);
     model.decision.adjustedLabels=find(model.threshold<original);
+end
+if balance
+    original=model.threshold;
+    model.threshold=br_support_cuts(original,counts,n,support,fullSupport,limit,hits,votes);
+    model.decision.raisedLabels=find(model.threshold>original);
+    model.decision.loweredLabels=find(model.threshold<original);
 end
 if bonuses(j)>0
     model.sets=dictionary(Y,support,o.maxSets,first,freq,n,power);
@@ -120,17 +159,36 @@ R=chol(G,'lower');
 W=(R'\(R\(F*E')))';
 % The intercept is unpenalized. Leaving out residual i changes the fitted
 % correction to (fitted_i - h_i*E_i)/(1-h_i), conditional on F.
-h=1/size(Y,2)+sum((R\F).^2,1);
+n=size(Y,2);
+alpha=1;
+if ~adaptive && numel(F)+numel(E)>2^19
+    % Only the adaptive fit needs all corrections for a pooled weight.
+    % Bound the triangular solve and corrections on wide designs.
+    step=min(512,max(1,floor(2^19/max(size(F,1),size(E,1)))));
+    for k=1:step:n
+        q=k:min(k+step-1,n);
+        panel=F(:,q);
+        h=1/n+sum((R\panel).^2,1);
+        d=bsxfun(@plus,W*panel,offset)-bsxfun(@times,E(:,q),h);
+        Z(:,q)=Z(:,q)+bsxfun(@rdivide,d,max(eps,1-h));
+    end
+    context=struct('columns',cols,'weights',W,'bias',offset-W*mu);
+    return
+end
+h=1/n+sum((R\F).^2,1);
 correction=bsxfun(@plus,W*F,offset)-bsxfun(@times,E,h);
 correction=bsxfun(@rdivide,correction,max(eps,1-h));
-alpha=1;
 if adaptive
     % Minimize ||E - alpha * correction||_F^2 over [0,1]. Pooling
     % avoids estimating a separate mixing weight from very few positives.
     alpha=max(0,min(1,(E(:)'*correction(:))/max(eps,correction(:)'*correction(:))));
     W=alpha*W; offset=alpha*offset;
 end
-Z=Z+alpha*correction;
+if alpha==1
+    Z=Z+correction;
+elseif alpha>0
+    Z=Z+alpha*correction;
+end
 context=struct('columns',cols,'weights',W,'bias',offset-W*mu);
 end
 
@@ -139,13 +197,20 @@ first=[]; group=[]; freq=[];
 if ~enabled, return; end
 % Pack each group of 32 binary labels exactly into a double for sorting.
 L=size(Y,1); j=1:L;
-pack=sparse(ceil(j/32),j,2.^mod(-j,32),ceil(L/32),L);
-[~,first,group]=unique(full(pack*Y)','rows');
-freq=accumarray(group,1);
+if L<=32
+    code=(2.^mod(-j,32))*Y;
+    [~,first,group]=unique(code');
+else
+    pack=sparse(ceil(j/32),j,2.^mod(-j,32),ceil(L/32),L);
+    [~,first,group]=unique(full(pack*Y)','rows');
+end
+% If all patterns are unique, no training subset can repeat a pattern.
+if numel(first)<size(Y,2), freq=accumarray(group,1); end
 end
 
 function sets=dictionary(Y,support,limit,first,freq,n,power)
 sets=struct('patterns',[],'prior',[],'weight',[]);
+if isempty(freq), return; end
 [c,order]=sort(freq,'descend');
 k=min(double(limit),nnz(c>=2));
 if k==0, return; end
@@ -157,39 +222,42 @@ end
 
 function q=decision_grid(H,S,threshold,Y,positives,sets,bonuses,weights)
 [L,N]=size(Y); B=numel(bonuses);
-if B>1 && ~isempty(sets.patterns) && N*B*max(L,size(sets.patterns,2))<=2^18
-    % Small grids fit in memory together. Reduce all bonuses in one pass.
-    P=br_set_decode(S,threshold,H,sets,bonuses);
-    miss=reshape(sum(any(P~=Y,1),2),1,B);
-    tp=reshape(sum(P&Y,2),L,B);
-    den=positives+reshape(sum(P,2),L,B);
-else
-    % On larger grids stream one bonus at a time, updating only the
-    % columns where a pattern replaced the independent decision.
-    wrong=any(H~=Y,1);
-    baseTP=sum(H & Y,2);
-    baseDen=positives+sum(H,2);
-    cols=ones(1,B);
-    tp=baseTP(:,cols); den=baseDen(:,cols);
-    miss=nnz(wrong)*cols;
-    cache=[];
-    if ~isempty(sets.patterns)
-        for j=1:B
-            if bonuses(j)==0, continue; end
-            [P,cache,use]=br_set_decode(S,threshold,H,sets,bonuses(j),cache);
-            if ~any(use), continue; end
-            pred=P(:,use); z=Y(:,use); base=H(:,use);
-            miss(j)=miss(j)+nnz(any(pred~=z,1))-nnz(wrong(use));
-            tp(:,j)=tp(:,j)+sum(pred & z,2)-sum(base & z,2);
-            den(:,j)=den(:,j)+sum(pred,2)-sum(base,2);
+% Stream one bonus at a time. Recount the full output for widespread
+% replacements and update just the changed columns otherwise.
+wrong=any(H~=Y,1);
+baseTP=sum(H & Y,2);
+baseDen=positives+sum(H,2);
+cols=ones(1,B);
+tp=baseTP(:,cols); den=baseDen(:,cols);
+miss=nnz(wrong)*cols;
+cache=[];
+if ~isempty(sets.patterns)
+    for j=1:B
+        if bonuses(j)==0, continue; end
+        [P,cache,use]=br_set_decode(S,threshold,H,sets,bonuses(j),cache);
+        if ~any(use), continue; end
+        if nnz(use)*3>N
+            miss(j)=nnz(any(P~=Y,1));
+            tp(:,j)=sum(P & Y,2);
+            den(:,j)=positives+sum(P,2);
+            continue
         end
+        pred=P(:,use); z=Y(:,use); base=H(:,use);
+        miss(j)=miss(j)+nnz(any(pred~=z,1))-nnz(wrong(use));
+        tp(:,j)=tp(:,j)+sum(pred & z,2)-sum(base & z,2);
+        den(:,j)=den(:,j)+sum(pred,2)-sum(base,2);
     end
 end
+q=objective(miss,tp,den,L,N,weights);
+end
+
+function q=objective(miss,tp,den,L,N,weights)
+B=size(tp,2);
 tp=2*tp;
 hits=sum(tp,1); total=sum(den,1);
 % Total false positives plus false negatives equals the total number
 % of positive entries in H and Y minus twice the true-positive count.
-scores=[1-miss/N;1-(total-hits)/numel(Y);sum(tp./max(1,den),1)/size(Y,1);hits./max(1,total)];
+scores=[1-miss/N;1-(total-hits)/(N*L);sum(tp./max(1,den),1)/L;hits./max(1,total)];
 q=zeros(1,B);
 for j=1:B
     q(j)=scores(:,j)'*weights;

@@ -102,8 +102,10 @@ while true
         if block<=numel(cache), cache{block}=F; end
     end
     if tune
-        [lambda,model.gcv]=br_gcv(A,B,n,nnz(Y),lambda,calibration.penaltyScales);
-        A(1:r+1:end)=A(1:r+1:end)+lambda;
+        % Search in lower-triangular coordinates so the selected solve
+        % also supplies the coefficients and factor for calibration.
+        [lambda,model.gcv,U,W]=br_gcv(A,B,n,nnz(Y),lambda,calibration.penaltyScales,true);
+        break
     end
     if ~fast, U=chol(A,'lower'); break; end
     [U,flag]=chol(A,'lower');
@@ -111,7 +113,8 @@ while true
     % Recompute in whitened coordinates on poorly conditioned designs.
     fast=false;
 end
-W=U'\(U\B); clear A B G trainingGram
+if ~tune, W=U'\(U\B); end
+clear A B G trainingGram
 if fast, testWeights=project(W); else, testWeights=R'\W; end
 % Leave-one-response-out scores for this fixed training feature map.
 % With h_i the smoother diagonal, prediction without i is

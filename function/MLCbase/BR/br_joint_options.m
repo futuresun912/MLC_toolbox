@@ -7,9 +7,11 @@ function o=br_joint_options(adaptive)
 %   stage with maxContext=0 or maxSets=0. Weights apply to exact match,
 %   Hamming score, Macro-F1 and Micro-F1, in that order.
 %   f1Blend limits the shift toward an F1 cutoff for non-tail labels.
+%   balanceSupport enables SetGCV's final common-label adjustment.
 o=struct('maxContext',128,'ridge',10,'maxSets',64,...
     'betas',[.85 .75 .95],'bonuses',[0 .25 .5 1],...
-    'weights',[1 1 2 4],'adaptive',false,'tailSupport',0,'supportPower',1,'f1Blend',0);
+    'weights',[1 1 2 4],'adaptive',false,'tailSupport',0,'supportPower',1,...
+    'f1Blend',0,'balanceSupport',false);
 if nargin>0
     validateattributes(adaptive,{'logical','numeric'},{'scalar','binary'});
     if adaptive

@@ -22,8 +22,13 @@ else
     G=br_unit_gram(A);
     B=full(A'*double(Y));
     tune=isfield(p,'penaltyScales') && ~isempty(p.penaltyScales);
+    U=[];
     if tune
-        [lambda,search,R,W]=br_gcv(G,B,n,nnz(Y),lambda,p.penaltyScales);
+        if issparse(A) && n>=4*(d+1) && nnz(A)<.06*numel(A)
+            [lambda,search,R,W,U]=br_gcv(G,B,n,nnz(Y),lambda,p.penaltyScales);
+        else
+            [lambda,search,R,W]=br_gcv(G,B,n,nnz(Y),lambda,p.penaltyScales);
+        end
     else
         G(1:d+2:end)=G(1:d+2:end)+lambda;
         R=chol(G);
@@ -37,7 +42,8 @@ else
     subset=~isempty(sample) && numel(sample)<n;
     if subset, A=A(sample,:); end
     m=size(A,1);
-    leverages=br_leverage(A,R,step);
+    leverages=br_leverage(A,R,step,U);
+    clear R U
     if issparse(A), A=A'; WT=W'; end
     counts=[];
     for start=1:step:m

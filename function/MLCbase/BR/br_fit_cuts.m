@@ -11,6 +11,16 @@ weight=double(p.shrink)*support./(support+double(p.rareCount));
 weight(~any(tp,2))=0;
 grid=counts.grid(end:-1:1);
 globalTP=sum(tp,1); globalPred=sum(pred,1);
+% Stack small candidate grids and otherwise stream one beta at a time.
+if numel(betas)>1 && numel(betas)*numel(tp)<=2^17
+    b=reshape(full(double(betas)),1,1,[]).^2;
+    [~,g]=max(globalTP./max(eps,sum(support).*b+globalPred),[],2);
+    globalCut=reshape(grid(g),1,[]);
+    [~,k]=max(tp./max(eps,b.*support+pred),[],2);
+    local=reshape(grid(k),numel(support),[]);
+    cuts=globalCut+weight.*(local-globalCut);
+    return
+end
 cuts=zeros(numel(support),numel(betas));
 globalCut=zeros(1,numel(betas));
 for i=1:numel(betas)
