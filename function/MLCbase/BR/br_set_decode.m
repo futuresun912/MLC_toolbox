@@ -1,9 +1,10 @@
-function [H,cache]=br_set_decode(S,threshold,H,sets,strength,cache)
+function [H,cache,use]=br_set_decode(S,threshold,H,sets,strength,cache)
 %BR_SET_DECODE Prefer a frequent label set only if its bonus pays for
 %   changing the independent decisions. The loss for flipping one bit is
 %   its absolute threshold margin times the label's support weight.
 %   Reuse the same pattern products across bonuses for a fixed threshold.
 if nargin<6, cache=[]; end
+use=[];
 if strength==0 || isempty(sets.patterns), return; end
 if isempty(cache)
     margin=bsxfun(@times,sets.weight,bsxfun(@minus,S,threshold));

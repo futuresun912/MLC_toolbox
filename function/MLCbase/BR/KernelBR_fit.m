@@ -101,6 +101,9 @@ if fast, testWeights=project(W); else, testWeights=R'\W; end
 % With h_i the smoother diagonal, prediction without i is
 % (fitted_i - h_i y_i)/(1-h_i). No test label or test statistic is used.
 [sample,loo]=br_joint_sample(calibration,n,size(Y,1));
+% Diagnostics need the complete smoother diagonal. For a bounded
+% joint sample, otherwise score only rows used by the calibration.
+subset=nargout<2 && ~isempty(sample) && numel(sample)<n;
 counts=[];
 grid=.05:.025:.55;
 tp=zeros(size(grid)); predicted=tp;
@@ -108,17 +111,23 @@ if nargout>1, leverages=zeros(n,1); end
 for first=1:step:n
     q=first:min(first+step-1,n);
     block=(first-1)/step+1;
+    % Switch coordinates even if this first uncached block is skipped.
+    % For raw kernel columns K, U\(R\K) = (R*U)\K.
+    if ~fast && block==numel(cache)+1
+        U=R*U;
+        W=testWeights;
+    end
+    if subset
+        take=sample>=first & sample<=q(end);
+        q=sample(take);
+        if isempty(q), continue; end
+    end
     if block<=numel(cache)
         F=cache{block}; cache{block}=[];
+        if subset, F=F(:,q-first+1); end
     elseif fast
         F=project(kernelbr_block(model,X(q,:)));
     else
-        % For all remaining blocks use raw kernel columns K. For these,
-        % U\(R\K) = (R*U)\K. Both factors are lower triangular.
-        if block==numel(cache)+1
-            U=R*U;
-            W=testWeights;
-        end
         F=kernelbr_block(model,X(q,:));
     end
     h=sum((U\F).^2,1);
@@ -126,7 +135,9 @@ for first=1:step:n
     labels=full(Y(:,q));
     z=bsxfun(@rdivide,W'*F-bsxfun(@times,h,labels),max(eps,1-h));
     if ~isempty(calibration)
-        if ~isempty(sample)
+        if subset
+            loo(:,take)=z;
+        elseif ~isempty(sample)
             take=sample>=first & sample<=q(end);
             loo(:,take)=z(:,sample(take)-first+1);
         else
@@ -160,7 +171,7 @@ model.active=any(Y,2);
 model.constantOne=all(Y,2);
 model.nonempty=all(any(Y,1));
 if ~isempty(sample)
-    model=br_joint_fit(model,loo,Y(:,sample),calibration);
+    model=br_joint_fit(model,loo,Y(:,sample),calibration,sum(Y,2));
     cut=model.threshold;
 end
 if nargout>1

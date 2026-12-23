@@ -7,6 +7,15 @@ validateattributes(o,{'struct'},{'scalar'});
 for key={'maxContext','maxSets'}
     validateattributes(o.(key{1}),{'numeric'},{'scalar','integer','nonnegative','finite','real'});
 end
+if isfield(o,'adaptive')
+    validateattributes(o.adaptive,{'logical','numeric'},{'scalar','binary'});
+end
+if isfield(o,'tailSupport')
+    validateattributes(o.tailSupport,{'numeric'},{'scalar','integer','nonnegative','finite','real'});
+end
+if isfield(o,'supportPower')
+    validateattributes(o.supportPower,{'numeric'},{'scalar','real','finite','>=',0,'<=',2});
+end
 validateattributes(o.ridge,{'numeric'},{'scalar','real','positive','finite'});
 validateattributes(o.betas,{'numeric'},{'vector','real','finite','nonempty','positive'});
 validateattributes(o.bonuses,{'numeric'},{'vector','real','finite','nonempty','nonnegative'});

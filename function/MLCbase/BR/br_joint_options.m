@@ -1,10 +1,20 @@
-function o=br_joint_options()
+function o=br_joint_options(adaptive)
 %BR_JOINT_OPTIONS Optional label context and decision search for BalancedBR.
 %   Set m.param{1}.joint=br_joint_options() on a BalancedBR pipeline.
-%   The runner exposes this configuration as 'JointBR'. Disable either
+%   Use br_joint_options(true) to enable AdaptiveGCV's three adjustments:
+%   estimate the correction strength, protect lower-support decisions and
+%   recalibrate cutoffs for labels with up to 20 positives. Disable either
 %   stage with maxContext=0 or maxSets=0. Weights apply to exact match,
 %   Hamming score, Macro-F1 and Micro-F1, in that order.
 o=struct('maxContext',128,'ridge',10,'maxSets',64,...
     'betas',[.85 .75 .95],'bonuses',[0 .25 .5 1],...
-    'weights',[1 1 2 4]);
+    'weights',[1 1 2 4],'adaptive',false,'tailSupport',0,'supportPower',1);
+if nargin>0
+    validateattributes(adaptive,{'logical','numeric'},{'scalar','binary'});
+    if adaptive
+        o.adaptive=true;
+        o.tailSupport=20;
+        o.supportPower=2;
+    end
+end
 end

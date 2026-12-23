@@ -1,18 +1,26 @@
-function [cuts,globalCut]=br_fit_cuts(counts,support,p)
+function [cuts,globalCut]=br_fit_cuts(counts,support,p,betas)
 %BR_FIT_CUTS Shrink label-specific F-beta cutoffs to a pooled cutoff.
-%   The F-beta objective uses the raw threshold decisions. As in KernelBR
-%   the nonempty prediction safeguard is applied only at inference.
-tp=fliplr(cumsum(fliplr(counts.tp),2));
-pred=fliplr(cumsum(fliplr(counts.predicted),2));
+%   Use descending cutoffs so that the first maximum keeps the highest
+%   cutoff on a tie. Several betas can share one pair of cumulative counts.
+%   The nonempty safeguard is applied only at inference.
+if nargin<4, betas=p.beta; end
+tp=cumsum(counts.tp(:,end:-1:1),2);
+pred=cumsum(counts.predicted(:,end:-1:1),2);
 support=full(double(support(:)));
-% The constant multiplier 1+beta^2 has no effect on the maximizer.
-b=double(p.beta)^2;
-globalScore=sum(tp,1)./max(eps,b*sum(support)+sum(pred,1));
-globalCut=counts.grid(find(globalScore==max(globalScore),1,'last'));
-score=tp./max(eps,bsxfun(@plus,b*support,pred));
-[~,k]=max(fliplr(score),[],2);
-local=reshape(counts.grid(end+1-k),[],1);
 weight=double(p.shrink)*support./(support+double(p.rareCount));
 weight(~any(tp,2))=0;
-cuts=globalCut+weight.*(local-globalCut);
+grid=counts.grid(end:-1:1);
+globalTP=sum(tp,1); globalPred=sum(pred,1);
+cuts=zeros(numel(support),numel(betas));
+globalCut=zeros(1,numel(betas));
+for i=1:numel(betas)
+    % The constant multiplier 1+beta^2 has no effect on the maximizer.
+    b=double(betas(i))^2;
+    [~,g]=max(globalTP./max(eps,b*sum(support)+globalPred));
+    globalCut(i)=grid(g);
+    score=tp./max(eps,bsxfun(@plus,b*support,pred));
+    [~,k]=max(score,[],2);
+    local=reshape(grid(k),[],1);
+    cuts(:,i)=grid(g)+weight.*(local-grid(g));
+end
 end

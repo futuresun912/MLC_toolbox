@@ -19,15 +19,17 @@ else
     % approximately n. Scale the penalty with its mean diagonal.
     lambda=min(6,max(1,.5*n/d));
     A=br_unit_design(X);
-    G=full(A'*A);
+    G=br_unit_gram(A);
     B=full(A'*double(Y));
     tune=isfield(p,'penaltyScales') && ~isempty(p.penaltyScales);
     if tune
-        [lambda,search]=br_gcv(G,B,n,nnz(Y),lambda,p.penaltyScales);
+        [lambda,search,R,W]=br_gcv(G,B,n,nnz(Y),lambda,p.penaltyScales);
+    else
+        G(1:d+2:end)=G(1:d+2:end)+lambda;
+        R=chol(G);
+        W=R\(R'\B);
     end
-    G(1:d+2:end)=G(1:d+2:end)+lambda;
-    R=chol(G);
-    W=R\(R'\B);
+    clear G B
     step=max(1,floor(2^20/max(L,d+1)));
     leverages=br_leverage(A,R,step);
     if issparse(A), A=A'; WT=W'; end
@@ -57,7 +59,7 @@ else
     if isempty(sample)
         [model.threshold,model.globalCut]=br_fit_cuts(counts,sum(Y,1),p);
     else
-        model=br_joint_fit(model,loo,Y(sample,:)',p);
+        model=br_joint_fit(model,loo,Y(sample,:)',p,sum(Y,1)');
     end
 end
 time=toc(timer);

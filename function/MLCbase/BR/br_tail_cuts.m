@@ -1,0 +1,28 @@
+function cut=br_tail_cuts(cut,counts,Z,Y,support,fullSupport,limit)
+%BR_TAIL_CUTS Lower rare-label cutoffs only with calibration evidence.
+%   Full training support defines rarity. The score sample provides all
+%   other counts. The baseline uses the actual off-grid cutoffs. For each
+%   label require 2*addedTP >= baselineMicroF1*addedPredictions. Summing
+%   preserves calibration Micro-F1 before the nonempty and set rules.
+r=find(support>0 & fullSupport(:)<=limit);
+if isempty(r), return; end
+grid=counts.grid;
+tp=fliplr(cumsum(fliplr(counts.tp(r,:)),2));
+pp=fliplr(cumsum(fliplr(counts.predicted(r,:)),2));
+% Share evidence across rare labels. Ties favor the higher threshold.
+quality=sum(tp,1)./(sum(support(r))+sum(pp,1));
+floorCut=grid(find(quality==max(quality),1,'last'));
+if ~any(cut(r)>floorCut), return; end
+H=bsxfun(@ge,Z,cut);
+hits=sum(H & Y,2);
+baseline=2*sum(hits)/max(1,nnz(H)+sum(support));
+addedTP=bsxfun(@minus,tp,hits(r));
+addedPP=bsxfun(@minus,pp,sum(H(r,:),2));
+% Limit the predicted positives to the label's sampled support.
+ok=addedTP>0 & 2*addedTP>=baseline*addedPP & ...
+   bsxfun(@le,pp,support(r)) & bsxfun(@lt,grid,cut(r));
+ok(:,grid<floorCut)=false;
+[valid,j]=max(ok,[],2);
+valid=logical(valid);
+if any(valid), cut(r(valid))=reshape(grid(j(valid)),[],1); end
+end
