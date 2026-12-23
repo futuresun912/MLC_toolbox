@@ -84,7 +84,43 @@ assert(isequal(check.fold,info.fold))
 
 ## Choosing between set accuracy and Micro-F1
 
-Try **SetGCV** when the whole label set must match or when each label should contribute equally to F1. Start with **F1GCV** when pooled Micro-F1 matters most. Both are optional toolbox extensions and share the continuous scores of JointGCV. The default methods stay the same.
+### GuardGCV for Micro-F1 and rare labels
+
+Use `GuardGCV` to recover some of the Micro-F1 lost by SetGCV while retaining much of its exact-match and Macro-F1 gains. For a custom pipeline, start with the SetGCV settings below and set `joint.guard=true`. The default methods and existing presets are unchanged.
+
+~~~matlab
+o = struct('methods',{{'F1GCV','SetGCV','GuardGCV'}},'trials',7,'storeScores',true);
+[mu,~,~,info] = mlc_run('yeast',o);
+assert(isequaln(info.scores{2},info.scores{3}))
+~~~
+
+GuardGCV uses the same beta, bonus and continuous scores as SetGCV. Three rules apply **after** the utility search, using only the outer training partition.
+
+- [Common labels](function/MLCbase/BR/br_support_cuts.m) require extra true positives when lowering a cutoff. The precision of the newly admitted predictions must reach both half the label's F1 and one quarter of pooled Micro-F1 on the calibration sample. If needed, move back toward the original cutoff until the conditions hold, or cancel the change.
+- [Rare labels](function/MLCbase/BR/br_tail_cuts.m) with 1–20 training positives can also move toward the pooled rare-label cutoff across a gap containing no calibration scores. This extra move preserves the independent calibration decisions. It can change predictions on new rows.
+- [Label sets](function/MLCbase/BR/br_set_decode.m) use the sum of corrected scores as a linear estimate of label count. If the proposed set falls short of the estimate by more than 1.25 times the training calibration RMSE of the count, retain the independent predictions. When active, the fitted tolerance is in `info.decision{fold,method}.countTolerance`.
+
+[Fold results](tests/guard_results.csv) cover 451 splits and include both trial 7 baselines run at [d8b85cc](https://github.com/futuresun912/MLC_toolbox/tree/d8b85ccffdd4c214ac585f4652404469fad95155). Trials 1 and 6 reuse the [F1GCV](tests/f1_results.csv) and [SetGCV](tests/set_results.csv) results below. Trial 1 informed development and includes Image's only split. We compared trial 7 after freezing the rules, using different partitions of the same 30 datasets. Means weight datasets equally after averaging folds. Rare metrics skip folds without eligible labels.
+
+| Trial | Preset | Exact match | Macro-F1 | Micro-F1 | Rare Macro-F1 | Rare Micro-F1 |
+|---:|---|---:|---:|---:|---:|---:|
+| 1 | F1GCV | 0.20248 | 0.32293 | 0.52199 | 0.08440 | 0.14236 |
+| 1 | SetGCV | 0.20831 | 0.33266 | 0.52026 | 0.08498 | 0.14290 |
+| 1 | GuardGCV | 0.20674 | 0.33251 | 0.52181 | 0.09124 | 0.14982 |
+| 6 | F1GCV | 0.19066 | 0.31218 | 0.51785 | 0.08669 | 0.14330 |
+| 6 | SetGCV | 0.19626 | 0.32242 | 0.51616 | 0.08645 | 0.14284 |
+| 6 | GuardGCV | 0.19425 | 0.32235 | 0.51756 | 0.09215 | 0.14823 |
+| 7 | F1GCV | 0.19201 | 0.31047 | 0.51745 | 0.06885 | 0.12441 |
+| 7 | SetGCV | 0.19698 | 0.32056 | 0.51536 | 0.06893 | 0.12404 |
+| 7 | GuardGCV | 0.19519 | 0.32073 | 0.51694 | 0.07512 | 0.12997 |
+
+In trial 7, GuardGCV improved Micro-F1 over SetGCV on 27 of 30 datasets. It recovered 75.6% of the mean Micro-F1 gap to F1GCV and kept 63.9% of the exact-match gain over F1GCV. Exact match fell on 24 datasets relative to SetGCV. Macro-F1 rose slightly on average but fell on 17 datasets, including CAL500 and Yeast. All 11 ranking measures matched across all 451 splits.
+
+Rare Micro-F1 rose on 9 of 21 eligible datasets and tied on the rest. Pooling rare-label counts across trial 7, GuardGCV found 417 of 6,149 positives versus 380 for SetGCV, with 120 extra false positives. Pooled precision fell from 47.44% to 43.53%. Choose a preset on training or validation data according to the costs of missed and extra labels.
+
+[Timing check](tests/guard_timings.csv) on 11 datasets gave 8.871 s for SetGCV and 9.188 s for GuardGCV (+3.6%). All 677,089 scores matched. We timed training and prediction on trial 1, fold 1 in a single Octave 9.4.0 process with one BLAS thread. After warm-up, we alternated method order and summed per-dataset medians of four runs. Machine load affects timings.
+
+### SetGCV for exact match
 
 ~~~matlab
 o = struct('methods',{{'F1GCV','SetGCV'}},'trials',6,'storeScores',true);
@@ -102,7 +138,7 @@ SetGCV starts with the F1GCV configuration below and sets `joint.weights=[2 1 2 
 
 These checks use independent calibration decisions before the nonempty and set rules. The change in search weights can affect any label. There is no guarantee on test performance.
 
-### Paired comparison with F1GCV
+#### Paired comparison with F1GCV
 
 [Per-fold data](tests/set_results.csv) contain SetGCV on 451 splits and the trial 6 F1GCV reference from [961acd6](https://github.com/futuresun912/MLC_toolbox/tree/961acd6148f9800dff33d8ee51c27a45c4ae2a55). Trials 1 and 5 reuse [earlier F1GCV results](tests/f1_results.csv). Trial 1 informed development. Trial 6 evaluates the frozen rule on different partitions of the same 30 datasets. Image has one fixed split in trial 1 only. The table averages folds within datasets and weights datasets equally.
 
@@ -117,7 +153,7 @@ These checks use independent calibration decisions before the nonempty and set r
 
 In trial 6, SetGCV improved exact match on 22 datasets and Macro-F1 on 27. Micro-F1 fell on 23. Rare Macro-F1 moved from 0.08669 to 0.08645 across the 22 eligible datasets. CAL500 and Yeast gained 1.02 and 1.06 percentage points in Macro-F1. Exact match stayed at zero on CAL500 and fell by 0.17 points on Yeast. Combining the ten Corel16k variants into one group and the five RCV1 variants into another gave gains of 0.47 points in exact match and 0.96 in Macro-F1 across 17 groups. Micro-F1 fell by 0.10 points. All 11 ranking measures and selected penalties matched on every split.
 
-### Calibration and fit time
+#### Calibration and fit time
 
 The kernel fit reuses the selected Cholesky solve. Tall sparse linear fits can reuse the triangular inverse from GCV. Small validation grids share score and fallback calculations across beta and bonus choices. Larger grids stream the candidates. The calibration steps pass the updated counts forward to avoid scanning the same scores again.
 
@@ -389,14 +425,20 @@ benchmark_gcv('gcv-trial1.csv',{'flags','image'},1)
 % benchmark_adaptive('f1-trial4.csv',[],4,'F1GCV')
 % benchmark_adaptive('f1-trial5.csv',[],5,{'JointGCV','AdaptiveGCV','F1GCV'})
 % benchmark_adaptive_time('f1-time.csv','/absolute/path/to/8d16941',[],'F1GCV')
-% Compare against a local checkout of 5b93350
-% Use the previous revision for the trial 6 reference and timing checks.
+% SetGCV with 961acd6 as the trial 6 reference
 % benchmark_adaptive('set1.csv',[],1,'SetGCV')
 % benchmark_adaptive('set5.csv',[],5,'SetGCV')
 % benchmark_adaptive('set6.csv',[],6,'SetGCV')
 % benchmark_adaptive('reference6.csv',[],6,'F1GCV')  % Run at 961acd6
 % benchmark_calibration_time('cal.csv','/absolute/path/to/961acd6')
 % benchmark_adaptive_time('set-time.csv','/absolute/path/to/961acd6',[],'SetGCV')
+% GuardGCV with d8b85cc as the trial 7 reference
+% benchmark_adaptive('guard1.csv',[],1,'GuardGCV')
+% benchmark_adaptive('guard6.csv',[],6,'GuardGCV')
+% benchmark_adaptive('guard7.csv',[],7,'GuardGCV')
+% benchmark_adaptive('reference7.csv',[],7,{'F1GCV','SetGCV'})  % Run at d8b85cc
+% benchmark_guard_time('guard-time.csv')
+% Compare against a local checkout of 5b93350
 % benchmark_br_pair('fit.csv','/absolute/path/to/old',{'flags','scene'},'eval.csv')
 % benchmark_kernel_pair('scene','/absolute/path/to/previous/MLC_toolbox')
 benchmark_toolbox('enron',{'BR','KernelBR'},tempname,'full')
