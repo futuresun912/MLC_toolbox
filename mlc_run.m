@@ -12,6 +12,7 @@ function [mu,se,values,info]=mlc_run(dataset,opts)
 %   'JointBR' fits label context and tunes decisions. 'JointGCV' also
 %   chooses the ridge penalty. 'AdaptiveGCV' adjusts correction strength
 %   and rare-label decisions. See info.decision for per-split details.
+%   'F1GCV' keeps JointGCV scores and refines common and rare cutoffs.
 %   'GCVBR' selects a ridge penalty on each training partition. See
 %   info.penalty and info.gcv for the selected values and search details.
 %   Results use stored trial 1 unless overridden. Output storage is opt-in.
@@ -187,7 +188,7 @@ end
 function [m,name]=configure(item,paperRoot)
 if iscellstr(item) && isscalar(item), item=item{1}; end %#ok<ISCLSTR>
 if (ischar(item) || (isstring(item) && isscalar(item))) && ...
-        any(strcmp(item,{'GCVBR','JointBR','JointGCV','AdaptiveGCV'}))
+        any(strcmp(item,{'GCVBR','JointBR','JointGCV','AdaptiveGCV','F1GCV'}))
     name=char(item);
     m=SetALLParams(struct('name',{{'BalancedBR'}}));
     if ~strcmp(name,'JointBR')
@@ -197,7 +198,12 @@ if (ischar(item) || (isstring(item) && isscalar(item))) && ...
     if strcmp(name,'GCVBR')
         m.param{1}.beta=.9;
     else
-        m.param{1}.joint=br_joint_options(strcmp(name,'AdaptiveGCV'));
+        joint=br_joint_options(any(strcmp(name,{'AdaptiveGCV','F1GCV'})));
+        if strcmp(name,'F1GCV')
+            joint.adaptive=false;
+            joint.f1Blend=.25;
+        end
+        m.param{1}.joint=joint;
     end
     return
 end

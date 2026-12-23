@@ -82,6 +82,44 @@ assert(isequal(check.fold,info.fold))
 - For either map, the fit estimates leave-one-response-out scores on the training rows. A pooled cutoff and one cutoff per label maximize F-beta on a grid from 0.05 to 0.65 in steps of 0.01. Ties favor higher cutoffs. With `s` training positives the local weight is `shrink*s/(s+rareCount)`, or zero if no candidate recovers a positive. The defaults are `beta=0.85`, `shrink=0.5` and `rareCount=20`. Calibration precedes the nonempty safeguard and never uses held-out labels. Ranking metrics use the original scores.
 - To change these settings, use `addAllpath`, then `m=SetALLParams(struct('name',{{'BalancedBR'}}))`, edit `m.param{1}` and pass `o.methods={m}`. Keep tuning inside the training data. Terminal classifiers such as BR cannot be followed by another classifier in the same pipeline.
 
+## Keeping JointGCV rankings while tuning F1
+
+Use the optional `F1GCV` preset to adjust binary decisions with the same scores as `JointGCV`. The default methods and earlier presets are unchanged.
+
+~~~matlab
+o = struct('methods',{{'JointGCV','AdaptiveGCV','F1GCV'}},'storeScores',true);
+[mu,~,~,info] = mlc_run('CAL500',o);
+assert(isequaln(info.scores{1},info.scores{3}))
+disp(info.decision{1,3}.f1Labels)         % Common labels with adjusted cutoffs
+disp(info.decision{1,3}.adjustedLabels)   % Rare labels with lower cutoffs
+~~~
+
+F1GCV keeps the full residual correction and borrows AdaptiveGCV's squared support weights and rare-label rule. After the beta and bonus search, [common-label calibration](function/MLCbase/BR/br_f1_cuts.m) considers labels with more than 20 training positives. For a baseline F1 of `f`, the sign of `2 ΔTP − f ΔPredicted` gives the direction of change in F1. We require a positive pooled gain and maximize the average of the pooled and per-label gains. Each cutoff moves at most one quarter of the distance to the selected grid point, scaled by `support/(support+20)`. Both the pooled and combined gains are checked again at this exact cutoff. The rare-label rule then uses the updated baseline. These checks apply to independent calibration decisions before the nonempty and label-set rules. They cannot guarantee test-set gains.
+
+To reproduce the preset with a BalancedBR configuration, use the JointGCV penalty grid and shrinkage, then set `joint=br_joint_options(true)`, `joint.adaptive=false` and `joint.f1Blend=.25`. Use zero to turn off only the common-label adjustment.
+
+### Paired trials
+
+[Fold results](tests/f1_results.csv) add F1GCV for all 451 splits and both reference methods for trial 5, run at [8d16941](https://github.com/futuresun912/MLC_toolbox/tree/8d16941f7a0c92c114bfa0ee1d9a26d94cacfc3e). Trials 1 and 4 reuse [published baselines](tests/adaptive_results.csv) and informed development. Trial 5 uses other partitions of the same 30 datasets after the decision rule was fixed. Image appears only in trial 1. We average within each dataset before taking equal-weight means. Rare scores exclude folds without labels having 1–20 outer-training positives.
+
+| Trial | Preset | Rare Macro-F1 | Rare Micro-F1 | Macro-F1 | Micro-F1 | AUC | Exact | Hamming |
+|---|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | JointGCV | 0.07020 | 0.11539 | 0.31944 | 0.52061 | 0.82305 | 0.20241 | 0.93796 |
+| 1 | AdaptiveGCV | 0.08416 | 0.14181 | 0.32264 | 0.52133 | 0.82277 | 0.20257 | 0.93850 |
+| 1 | F1GCV | 0.08440 | 0.14236 | 0.32293 | 0.52199 | 0.82305 | 0.20248 | 0.93806 |
+| 4 | JointGCV | 0.05913 | 0.09992 | 0.30947 | 0.51676 | 0.82210 | 0.19173 | 0.94095 |
+| 4 | AdaptiveGCV | 0.07246 | 0.12248 | 0.31119 | 0.51622 | 0.82183 | 0.19307 | 0.94151 |
+| 4 | F1GCV | 0.07072 | 0.12110 | 0.31254 | 0.51760 | 0.82210 | 0.19046 | 0.94105 |
+| 5 | JointGCV | 0.07121 | 0.11217 | 0.31048 | 0.51613 | 0.82292 | 0.18994 | 0.94078 |
+| 5 | AdaptiveGCV | 0.07876 | 0.13255 | 0.31241 | 0.51615 | 0.82268 | 0.19002 | 0.94089 |
+| 5 | F1GCV | 0.08169 | 0.13509 | 0.31294 | 0.51734 | 0.82292 | 0.18868 | 0.94086 |
+
+All 11 ranking measures matched JointGCV on every split. On trial 5, Micro-F1 improved on 23 datasets, tied on 1 and fell on 6 relative to JointGCV. 22 datasets contributed rare-label measures. Rare Micro-F1 improved on 10 and tied on 12. Exact match fell on 19 of 30 datasets. AdaptiveGCV retained higher mean rare F1 in trial 4. Grouping all Corel16k variants together and all RCV1 variants together still yielded higher trial 5 Micro-F1 for F1GCV (0.62512 vs 0.62408 for JointGCV across 17 groups).
+
+The joint search bins small validation folds together and evaluates small bonus grids in one batch. Larger grids use the streaming path. The kernel fit reuses landmark columns when the saved Gram fits the memory budget. The linear fit restricts leverage calculations to the calibration sample and scores sparse test rows one column at a time after transposition.
+
+[Timings](tests/f1_timings.csv) compare the same JointGCV method before and after these changes on 11 datasets. Fit plus prediction decreased by 20.5% (8.73 s to 6.95 s) with speedups on 8 datasets. CPU time decreased by 20.2%. All 677,089 decisions matched with a maximum absolute score difference of 0. The separate F1GCV preset took 7.12 s. The experiment used trial 1, fold 1 in a single Octave 9.4.0 process with one BLAS thread. We rotated the three methods after warm-up and summed the per-dataset medians of three runs. Shared CPU load affects timing.
+
 ## Learning from related labels
 
 Try `JointBR` for Micro-F1 and exact match, or `JointGCV` for Macro-F1 and label AUC. Both are optional `mlc_run` presets that use the BalancedBR fitter. The original defaults and the paper implementations are unchanged.
@@ -303,6 +341,11 @@ benchmark_gcv('gcv-trial1.csv',{'flags','image'},1)
 % benchmark_adaptive('adaptive1.csv',[],1)
 % benchmark_adaptive('adaptive4.csv',[],4)
 % benchmark_adaptive_time('adaptive-times.csv','/absolute/path/to/6160495')
+% F1GCV and the two reference presets on the same partitions
+% benchmark_adaptive('f1-trial1.csv',[],1,'F1GCV')
+% benchmark_adaptive('f1-trial4.csv',[],4,'F1GCV')
+% benchmark_adaptive('f1-trial5.csv',[],5,{'JointGCV','AdaptiveGCV','F1GCV'})
+% benchmark_adaptive_time('f1-time.csv','/absolute/path/to/8d16941',[],'F1GCV')
 % Compare against a local checkout of 5b93350
 % benchmark_br_pair('fit.csv','/absolute/path/to/old',{'flags','scene'},'eval.csv')
 % benchmark_kernel_pair('scene','/absolute/path/to/previous/MLC_toolbox')
