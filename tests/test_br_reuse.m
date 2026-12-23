@@ -31,6 +31,41 @@ for s={[],[1 .25 .5 2 4 8]}
     assert(isequal(h,hh) && norm(z-zz,'fro')<1e-8 && numel(d.leverage)==16900);
     assert(k.decision.rows==16384 && isequal(k.decision,ref.decision));
 end
+% Compare landmark-column reuse with one unsliced kernel block. BLAS
+% may round the last few columns differently on nonaligned widths.
+X=randn(420,53); Y=double(rand(7,420)>.6);
+p=SetBalancedBRParameter([]); p.penaltyScales=[1 .25 .5 2 4 8];
+[k,d]=KernelBR_fit(X,Y,220,.18,p);
+K=kernelbr_block(k,X); G=kernelbr_block(k,X(d.centers,:));
+R=chol((G+G')/2+1e-8*eye(220),'lower');
+F=R\K;
+[a,g]=br_gcv(F*F',F*Y',420,nnz(Y),.18,p.penaltyScales);
+assert(a==k.lambda && norm(k.gcv.loss-g.loss,inf)<1e-10);
+assert(norm(k.gcv.df-g.df,inf)<1e-9);
+U=chol(F*F'+a*eye(220),'lower');
+W=R'\(U'\(U\(F*Y')));
+[~,scores]=KernelBR_predict(k,X);
+assert(max(abs(scores(:)-reshape(W'*K,[],1)))<1e-10);
+% A capped linear calibration sample still uses the full ridge fit. Verify
+% row order, responses and the rare-label population against a full solve.
+X=sparse(double(rand(16511,14)<.05));
+Y=double(rand(16511,5)<.28); Y(:,5)=0; Y(1:20,5)=1;
+p.joint=br_joint_options(true);
+m=struct('param',{{p}});
+k=BalancedBR_train(X,Y,m);
+A=br_unit_design(X);
+G=full(A'*A)+k.lambda*eye(size(A,2));
+W=G\full(A'*Y);
+h=sum((full(A)/chol(G)).^2,2);
+Z=bsxfun(@rdivide,A*W-bsxfun(@times,h,Y),1-h);
+rows=br_joint_sample(p,size(X,1),size(Y,2));
+base=struct('active',any(Y,1)','constantOne',all(Y,1)','nonempty',all(any(Y,2)));
+ref=br_joint_fit(base,Z(rows,:)',Y(rows,:)',p,sum(Y,1)');
+assert(k.linear && numel(rows)==16384 && norm(W-k.weights,'fro')<1e-10);
+assert(isequal(k.threshold,ref.threshold) && isequal(k.decision.utility,ref.decision.utility));
+[scores,~,H]=BalancedBR_test([],[],X(1:113,:),k,m);
+[hh,ss]=br_decisions(ref,(A(1:113,:)*W)');
+assert(norm(ss'-scores,'fro')<1e-9 && isequal(H,hh'));
 fprintf('PASS blocked binary Gram, selected solve and sampled calibration.\n');
 end
 

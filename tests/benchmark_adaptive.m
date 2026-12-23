@@ -1,6 +1,7 @@
 function benchmark_adaptive(out,names,trial,variants)
-%BENCHMARK_ADAPTIVE Compare JointGCV and AdaptiveGCV on identical splits.
+%BENCHMARK_ADAPTIVE Compare GCV decision rules on identical splits.
 %   benchmark_adaptive('holdout.csv',{'CAL500','yeast'},4)
+%   benchmark_adaptive('f1.csv',[],5,{'JointGCV','AdaptiveGCV','F1GCV'})
 %   Tail metrics include labels with 1 to 20 positives in the full outer
 %   training fold. Unsupported labels never enter this evaluation group.
 if nargin<4, variants={'JointGCV','AdaptiveGCV'}; end

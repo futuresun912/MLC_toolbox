@@ -6,7 +6,7 @@ restore=onCleanup(@()reset_session(saved,state)); %#ok<NASGU>
 addpath(root,fullfile(root,'tests'),fullfile(root,'function','util'));
 test_metrics(); test_evaluation_parity(); test_ridge(); test_mlknn(); test_projection();
 test_clmlc(); test_balanced_br(); test_gcv_br(); test_joint_br();
-test_br_reuse(); test_adaptive();
+test_br_reuse(); test_adaptive(); test_f1_gcv();
 rng(12,'twister'); before=rng; original=path;
 [X,Y,fold,kind]=read_Data('flags',5);
 check=load(fullfile(root,'dataset','index','5-fold','flags.mat'));
