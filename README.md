@@ -2,6 +2,8 @@
 
 Build multi-label classifiers from ordered MATLAB or GNU Octave stages. [Sample.m](Sample.m) compares BR, KernelBR and BalancedBR on all five stored Enron folds. The default benchmark requires only this checkout. It does not call FastXML, LIBSVM, LIBLINEAR or a MEX file.
 
+[Toolbox paper](https://arxiv.org/abs/1704.02592) · [Citation and BibTeX](#citation)
+
 ## Start here
 
 Run from the repository root.
@@ -129,9 +131,44 @@ In trial 3, `Context` adds only the residual correction to BalancedBR. Micro-F1 
 
 On the [first split of nine datasets](tests/joint_timings.csv), fit and prediction took 4.98 s for BalancedBR, 6.71 s for GCVBR, 5.96 s for JointBR and 8.55 s for JointGCV. We rotated the four methods after warm-up, then summed per-dataset medians over four runs. This separate timing check used a single GNU Octave 9.4.0 process with one BLAS thread. Full benchmark jobs ran concurrently. Use their times only as a guide.
 
+## Adaptive calibration for rare labels
+
+`AdaptiveGCV` uses the same base fit and penalty grid as JointGCV. It is optional. Use it when recovering infrequent labels is important, and compare ranking scores if they drive your application.
+
+~~~matlab
+o = struct('methods',{{'JointGCV','AdaptiveGCV'}});
+[mu,se,V,info] = mlc_run('CAL500',o);
+d = info.decision{1,2};
+disp(d.contextWeight)       % 0 keeps the base scores, 1 uses the full correction
+disp(d.adjustedLabels)      % Label indices with a lower cutoff
+~~~
+
+- **Adapt the correction.** Let E be the training residuals and D the leave-one-out residual predictions conditional on the base scores. The pooling weight minimizes `||E - a D||^2` for `0 <= a <= 1`. All labels share this weight. A zero weight skips the residual model at prediction time.
+- **Protect less common labels.** The decision search squares the support multiplier in JointBR's label-set rule, increasing the cost of reversing a low-support decision. This affects both the search and prediction.
+- **Recover rare positives.** After choosing beta and the label-set bonus, consider labels with 1–20 positives in the full training fold. Use the pooled rare-label F1 optimum as a lower bound for candidate cutoffs. Lower a cutoff only if it recovers a true positive, predicts no more positives than observed for that label in the calibration sample and preserves the original calibration Micro-F1. This last condition applies to independent threshold decisions before nonempty and label-set rules. Test performance can move in either direction.
+
+For independent controls, configure BalancedBR with `penaltyScales=[1 .25 .5 2 4 8]`, `shrink=.75` and `joint=br_joint_options(true)`. To disable each change separately, set `joint.adaptive=false`, `joint.supportPower=1` or `joint.tailSupport=0`. The original JointGCV preset uses all three of these settings.
+
+### Paired validation and runtime
+
+[Results by fold](tests/adaptive_results.csv) compare the previous JointGCV at [6160495](https://github.com/futuresun912/MLC_toolbox/tree/61604954bde91fa6f59d848a3738f3e7016c6968) with AdaptiveGCV. Trial 1 includes 31 datasets and informed development. Trial 4 uses fresh partitions of the same examples on 30 datasets. Image has only its fixed split. Metrics average folds within a dataset, then weight datasets equally. For the two rare-label measures, labels with a zero F1 denominator contribute zero. Folds without eligible labels have missing rare scores and are excluded from those two means.
+
+| Trial | Preset | Rare Macro-F1 | Rare Micro-F1 | Exact | Hamming | Macro-F1 | Micro-F1 | AUC |
+|---:|---|---:|---:|---:|---:|---:|---:|---:|
+| 1 | JointGCV | 0.07020 | 0.11539 | 0.20241 | 0.93796 | 0.31944 | 0.52061 | 0.82305 |
+| 1 | AdaptiveGCV | 0.08416 | 0.14181 | 0.20257 | 0.93850 | 0.32264 | 0.52133 | 0.82277 |
+| 4 | JointGCV | 0.05913 | 0.09992 | 0.19173 | 0.94095 | 0.30947 | 0.51676 | 0.82210 |
+| 4 | AdaptiveGCV | 0.07246 | 0.12248 | 0.19307 | 0.94151 | 0.31119 | 0.51622 | 0.82183 |
+
+Rare-label metrics cover 22 datasets (95 folds) in trial 1 and 23 (92 folds) in trial 4. In trial 4 rare Macro-F1 improved on 10 datasets, tied on 12 and fell on one. Overall Micro-F1 fell by 0.00054 and label AUC by 0.00027. On Image, trial 1 Micro-F1 rose from 0.63025 to 0.66388. The new preset is a toolbox extension developed after the original paper.
+
+[Timing comparison](tests/adaptive_timings.csv) used the first split of 11 datasets, rotating three implementations over three runs after warm-up. Summed median fit times for the same JointGCV method changed from 10.24 s to 7.96 s. Fit plus prediction took 10.54 s before and 8.38 s after. All 677,089 binary decisions agreed. The maximum absolute score difference was 0. AdaptiveGCV took 7.35 s including prediction. Measurements used a single Octave 9.4.0 process with one BLAS thread on a shared CPU. Timing varies with data and load.
+
+The linear path reuses the selected Cholesky solve and computes dense Gram matrices in blocks for overlapping sparse features. Kernel calibration skips unused leverage calculations when the score sample is capped and full diagnostics are omitted. The decision search reuses cumulative counts and label-set keys. Each bonus updates counts only for examples selected for replacement.
+
 ## Choosing a ridge penalty automatically
 
-Use `GCVBR` to tune the base ridge penalty without learning label context. The four presets run in MATLAB and GNU Octave with no Python dependency.
+Use `GCVBR` to tune the base ridge penalty without learning label context. These presets run in MATLAB and GNU Octave with no Python dependency.
 
 ~~~matlab
 o = struct('methods',{{'BalancedBR','GCVBR'}},'trials',[1 2]);
@@ -262,6 +299,10 @@ benchmark_gcv('gcv-trial1.csv',{'flags','image'},1)
 % benchmark_joint('joint2.csv',[],2,{'JointBR','JointGCV'})
 % benchmark_joint('joint3.csv',[],3,{'BalancedBR','GCVBR','Context','Tuned','JointBR','JointGCV'})
 % benchmark_joint_time('times.csv')
+% Compare JointGCV and AdaptiveGCV on the first and fourth partitions
+% benchmark_adaptive('adaptive1.csv',[],1)
+% benchmark_adaptive('adaptive4.csv',[],4)
+% benchmark_adaptive_time('adaptive-times.csv','/absolute/path/to/6160495')
 % Compare against a local checkout of 5b93350
 % benchmark_br_pair('fit.csv','/absolute/path/to/old',{'flags','scene'},'eval.csv')
 % benchmark_kernel_pair('scene','/absolute/path/to/previous/MLC_toolbox')
@@ -278,9 +319,28 @@ The original method folders remain available via `addAllpath`. These include HOM
 
 Contributors include Keigo Kimura (KKimura360) and Lu Sun (futuresun912). See [LICENSE](LICENSE) for the toolbox license and the upstream directories for third-party credits.
 
-## Citing these methods
+## Citation
 
-Please cite the corresponding papers when using a method.
+If you use MLC Toolbox in your research, please cite the toolbox paper.
+
+Keigo Kimura, Lu Sun and Mineichi Kudo. [MLC Toolbox: A MATLAB/OCTAVE Library for Multi-Label Classification](https://arxiv.org/abs/1704.02592). *CoRR*, abs/1704.02592, 2017.
+
+~~~bibtex
+@article{kimura2017mlctoolbox,
+  author        = {Kimura, Keigo and Sun, Lu and Kudo, Mineichi},
+  title         = {{MLC Toolbox}: A {MATLAB/OCTAVE} Library for Multi-Label Classification},
+  journal       = {CoRR},
+  volume        = {abs/1704.02592},
+  year          = {2017},
+  eprint        = {1704.02592},
+  archivePrefix = {arXiv},
+  url           = {https://arxiv.org/abs/1704.02592}
+}
+~~~
+
+### Method references
+
+For work that uses one of the following methods, please also cite its original paper.
 
 ~~~bibtex
 @inproceedings{SunKudo2015PACC,

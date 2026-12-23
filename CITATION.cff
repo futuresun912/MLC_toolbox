@@ -1,0 +1,24 @@
+cff-version: 1.2.0
+message: "If you use MLC Toolbox in your research, please cite the paper below."
+title: "MLC Toolbox"
+type: software
+authors:
+  - family-names: Kimura
+    given-names: Keigo
+  - family-names: Sun
+    given-names: Lu
+repository-code: "https://github.com/futuresun912/MLC_toolbox"
+preferred-citation:
+  type: article
+  title: "MLC Toolbox: A MATLAB/OCTAVE Library for Multi-Label Classification"
+  authors:
+    - family-names: Kimura
+      given-names: Keigo
+    - family-names: Sun
+      given-names: Lu
+    - family-names: Kudo
+      given-names: Mineichi
+  journal: CoRR
+  volume: "abs/1704.02592"
+  year: 2017
+  url: "https://arxiv.org/abs/1704.02592"
