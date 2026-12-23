@@ -80,6 +80,51 @@ assert(isequal(check.fold,info.fold))
 - For either map, the fit estimates leave-one-response-out scores on the training rows. A pooled cutoff and one cutoff per label maximize F-beta on a grid from 0.05 to 0.65 in steps of 0.01. Ties favor higher cutoffs. With `s` training positives the local weight is `shrink*s/(s+rareCount)`, or zero if no candidate recovers a positive. The defaults are `beta=0.85`, `shrink=0.5` and `rareCount=20`. Calibration precedes the nonempty safeguard and never uses held-out labels. Ranking metrics use the original scores.
 - To change these settings, use `addAllpath`, then `m=SetALLParams(struct('name',{{'BalancedBR'}}))`, edit `m.param{1}` and pass `o.methods={m}`. Keep tuning inside the training data. Terminal classifiers such as BR cannot be followed by another classifier in the same pipeline.
 
+## Choosing a ridge penalty automatically
+
+Use the optional `GCVBR` preset in `mlc_run` when Macro-F1 or label AUC matters most. For exact match, Hamming score or a smaller training budget, start with `BalancedBR`. Both run in MATLAB and GNU Octave with no Python dependency. The default methods remain BR and KernelBR.
+
+~~~matlab
+o = struct('methods',{{'BalancedBR','GCVBR'}},'trials',[1 2]);
+[mu,se,V,info] = mlc_run('enron',o);
+disp(info.penalty)          % One row per outer split, one column per method
+search = info.gcv{1,2};     % The first GCVBR fit
+disp([search.penalties; search.loss; search.df])
+~~~
+
+The runner configures BalancedBR with penalty multipliers `[1 .25 .5 2 4 8]`, `beta=0.9` and `shrink=0.75`. Each outer training fold chooses one penalty for all labels by generalized cross-validation (GCV). With the training feature map fixed, it minimizes the squared Frobenius norm of the residuals divided by `n*(1-df/n)^2`, where `df` is the trace of the ridge smoother. Ties favor the first candidate. The search reuses the Gram matrix and feature–label cross-product for each Cholesky solve. It never forms an example-by-example smoother. The kernel path uses whitened landmark features. The chosen model then fits cutoffs from its training-only leave-one-response-out scores.
+
+To isolate the effect of penalty selection with the original threshold settings, set only `penaltyScales`. The same configuration works with `MLC_train` and `MLC_test`. Leave the list empty for the original fixed penalty. Search diagnostics are available on the fitted model as `model.gcv` when a search is enabled.
+
+~~~matlab
+addAllpath
+m = SetALLParams(struct('name',{{'BalancedBR'}}));
+m.param{1}.penaltyScales = [1 .25 .5 2 4 8];
+o = struct('methods',{{'BalancedBR',m}});
+[mu,~,~,info] = mlc_run('scene',o);
+~~~
+
+### Paired validation
+
+[All 602 method–split results](tests/gcv_results.csv) include the selected penalty, fit, prediction and evaluation times, and all 15 measures. Each dataset has equal weight after averaging its folds. Trial 1 has 31 datasets and 151 splits. Trial 2 uses another partition of the same examples for 30 datasets and 150 splits. Image has one fixed split. These comparisons cover the full presets, including their different cutoff settings. Fixed-parameter BalancedBR reproduced all 15 measures in the earlier [two-trial results](tests/balanced_results.csv) on all 301 splits.
+
+| Trial | Preset | Exact match | Hamming score | Macro-F1 | Micro-F1 | Label AUC | Average precision |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | BalancedBR | 0.18810 | 0.93879 | 0.30417 | 0.51441 | 0.80849 | 0.58653 |
+| 1 | GCVBR | 0.18370 | 0.93696 | 0.31402 | 0.51566 | 0.81626 | 0.58888 |
+| 2 | BalancedBR | 0.17643 | 0.94154 | 0.29229 | 0.50881 | 0.80747 | 0.57892 |
+| 2 | GCVBR | 0.17271 | 0.93988 | 0.30200 | 0.51027 | 0.81602 | 0.58153 |
+
+GCVBR improved the dataset means of 13 of the 15 measures in both trials. Mean exact match and Hamming score were lower. Macro-F1 improved on 23 of 31 datasets in trial 1 and 25 of 30 in trial 2. Micro-F1 rose on 17 and 19 datasets respectively, with the largest first-trial drop on Image (0.01417). Across both trials, GCVBR used **34.3% more fit and prediction time** in total. Choose a preset within the training data if you plan to report performance on a held-out test set.
+
+### Speed with fixed parameters
+
+Compared with [5b93350](https://github.com/futuresun912/MLC_toolbox/tree/5b93350954a06f5bcce921f3a91e446a40260a3c), tall sparse designs reuse a triangular inverse for blocked leverage calculations and multiply label weights by sparse columns during calibration. The kernel path uses smaller blocks when the training set exceeds the landmark count. The ranking code works with positive positions and shared tie boundaries.
+
+- [BalancedBR training and prediction](tests/balanced_timings.csv) took 109.57 s before and 103.40 s after on the first split of each of the 31 datasets. We alternated the run order by dataset (1 for old first, 2 for new first). Twenty datasets ran faster. All 10,012,774 decisions agreed, with a maximum absolute score change of 2.73e-9.
+- [Evaluation alone](tests/evaluation_timings.csv) took 8.05 s before and 7.22 s after, summing per-dataset medians of four alternating-order pairs after warm-up. All 465 fields agreed on the same first-split scores and decisions. Twenty-four datasets ran faster.
+- All timings used GNU Octave 9.4.0 with one BLAS thread per worker on a shared CPU. Concurrent jobs can affect elapsed time.
+
 ## What changed
 
 - BR shares a single multi-output ridge solve. The default penalty of 0.1 includes the intercept. Wide designs use a sample-space system. First-order rCC uses Schur complements for the added parent columns. Its default linear soft feedback can yield the same decisions as BR. Use explicit parent thresholds or sample subsets in ECC for different behavior.
@@ -159,7 +204,12 @@ The smaller panel below averages CAL500, Emotions, Enron, Flags, Image, Scene an
 addpath('tests')
 test_toolbox()
 benchmark_calibration('comparison.csv',{'flags','image'})
-% Omit the dataset list to run all 31 datasets
+% Omit the dataset list to run the first trial on all 31 datasets
+benchmark_gcv('gcv-trial1.csv',{'flags','image'},1)
+% Run the full second trial on a fresh output path
+% benchmark_gcv('gcv-trial2.csv',[],2)
+% Compare against a local checkout of 5b93350
+% benchmark_br_pair('fit.csv','/absolute/path/to/old',{'flags','scene'},'eval.csv')
 % benchmark_kernel_pair('scene','/absolute/path/to/previous/MLC_toolbox')
 benchmark_toolbox('enron',{'BR','KernelBR'},tempname,'full')
 % Optional with the two companion repositories checked out
