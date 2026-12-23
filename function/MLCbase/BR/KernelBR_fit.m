@@ -33,10 +33,13 @@ binary=nnz(X)==nnz(X==1);
 model=struct('width',size(X,2),'binary',binary);
 if ~binary
     mu=full(mean(X,1)); scale=full(std(X,0,1));
-    keep=scale>0;
+    % Summing equal decimals can leave a positive roundoff-scale std.
+    % A feature constant in training must have no effect on new rows.
+    keep=scale>0 & full(min(X,[],1)~=max(X,[],1));
     model.columns=find(keep);
-    model.mu=mu(keep);
-    model.scale=scale(keep)*sqrt(nnz(keep));
+    % Keep a 1-by-0 row when the only feature was dropped.
+    model.mu=mu(1,keep);
+    model.scale=scale(1,keep)*sqrt(nnz(keep));
 end
 % Limit dense feature, score and kernel blocks. Sparsely represented
 % inputs may have more columns than would fit a dense query block.

@@ -15,6 +15,10 @@ if model.nonempty
         decisions(sub2ind(size(decisions),reshape(labels(j),1,[]),reshape(empty,1,[])))=true;
     end
 end
+if isfield(model,'relaxedThreshold')
+    % Keep nonempty fallbacks and the original margins for set decoding.
+    decisions=decisions | bsxfun(@ge,scores,model.relaxedThreshold);
+end
 if isfield(model,'sets')
     decisions=br_set_decode(scores,model.threshold,decisions,model.sets,model.decision.bonus);
 end

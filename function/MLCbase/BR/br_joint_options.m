@@ -10,10 +10,12 @@ function o=br_joint_options(adaptive)
 %   balanceSupport enables SetGCV's final common-label adjustment.
 %   guard constrains common-label expansion, shares rare-label margins
 %   and checks the size of a proposed label set after decision search.
+%   auto checks the evidence for sharing rare cutoffs and chooses how
+%   far to extend common-label predictions on three training partitions.
 o=struct('maxContext',128,'ridge',10,'maxSets',64,...
     'betas',[.85 .75 .95],'bonuses',[0 .25 .5 1],...
     'weights',[1 1 2 4],'adaptive',false,'tailSupport',0,'supportPower',1,...
-    'f1Blend',0,'balanceSupport',false,'guard',false);
+    'f1Blend',0,'balanceSupport',false,'guard',false,'auto',false);
 if nargin>0
     validateattributes(adaptive,{'logical','numeric'},{'scalar','binary'});
     if adaptive

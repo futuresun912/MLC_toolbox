@@ -94,10 +94,61 @@ end
 [~,idx]=max(utility(:));
 [b,j]=ind2sub(size(utility),idx);
 p.beta=betas(b);
-[model.threshold,model.globalCut]=br_fit_cuts(counts,support,p);
 model.decision=struct('betas',betas,'bonuses',bonuses,'utility',utility,...
     'beta',p.beta,'bonus',bonuses(j),'rows',n,'validationRows',m);
 if adaptive, model.decision.contextWeight=alpha; end
+auto=isfield(o,'auto') && o.auto;
+sets=[];
+if bonuses(j)>0, sets=dictionary(Y,support,o.maxSets,first,freq,n,power); end
+[model,policies]=calibrate(model,p,counts,Z,Y,support,fullSupport,sets,auto);
+if auto
+    names={'guarded','under','all'};
+    q=validate_policies(p,Z(:,1:m),Y(:,1:m),fullSupport,bonuses(j),power,weights);
+    [~,k]=max(q);
+    model.decision.strategyNames=names;
+    model.decision.strategyUtility=q;
+    model.decision.strategy=names{k};
+    if k>1, model.relaxedThreshold=policies(:,k); end
+end
+end
+
+function q=validate_policies(p,Z,Y,fullSupport,bonus,power,weights)
+% Condition on the selected beta, bonus and score map. Refit only the
+% decision layer, using the same bounded validation sample as the grid.
+[L,m]=size(Y);
+q=zeros(1,3);
+score=q;
+for fold=1:3
+    val=fold:3:m;
+    fit=true(1,m); fit(val)=false;
+    A=Y(:,fit); T=Z(:,fit); nt=size(A,2);
+    s=sum(A,2); truth=logical(Y(:,val));
+    total=fullSupport(:)-sum(truth,2);
+    candidate=struct('active',s>0,'constantOne',s==nt,...
+        'nonempty',all(any(A,1)),'decision',struct('bonus',bonus));
+    sets=[];
+    if bonus>0
+        [keys,~,f]=pattern_index(A,true);
+        sets=dictionary(A,s,p.joint.maxSets,keys,f,nt,power);
+    end
+    [candidate,cuts]=calibrate(candidate,p,br_cut_counts([],T,A),T,A,s,total,sets,true);
+    for k=1:3
+        if k>1 && isequal(cuts(:,k),cuts(:,k-1))
+            score(k)=score(k-1);
+            continue
+        end
+        candidate.relaxedThreshold=cuts(:,k);
+        H=br_decisions(candidate,Z(:,val));
+        score(k)=objective(nnz(any(H~=truth,1)),sum(H & truth,2),...
+            sum(H,2)+sum(truth,2),L,numel(val),weights);
+    end
+    q=q+(numel(val)/m)*score;
+end
+end
+
+function [model,policies]=calibrate(model,p,counts,Z,Y,support,fullSupport,sets,auto)
+o=p.joint; n=size(Y,2);
+[model.threshold,model.globalCut]=br_fit_cuts(counts,support,p);
 limit=0;
 if isfield(o,'tailSupport'), limit=double(o.tailSupport); end
 balance=isfield(o,'balanceSupport') && o.balanceSupport;
@@ -107,14 +158,15 @@ if isfield(o,'f1Blend') && o.f1Blend>0
     [model.threshold,hits,votes]=br_f1_cuts(original,counts,Z,Y,support,fullSupport,limit,...
         double(o.f1Blend),double(p.rareCount));
     model.decision.f1Labels=find(model.threshold~=original);
-elseif limit>0 || balance
+elseif limit>0 || balance || auto
     H=bsxfun(@ge,Z,model.threshold);
     hits=sum(H & Y,2); votes=sum(H,2);
 end
 if limit>0
     original=model.threshold;
-    [model.threshold,hits,votes]=br_tail_cuts(original,counts,Z,Y,support,fullSupport,limit,hits,votes,guard);
+    [model.threshold,hits,votes]=br_tail_cuts(original,counts,Z,Y,support,fullSupport,limit,hits,votes,guard,auto);
     model.decision.adjustedLabels=find(model.threshold<original);
+    if auto, model.decision.raisedRareLabels=find(model.threshold>original); end
 end
 if balance
     original=model.threshold;
@@ -122,8 +174,8 @@ if balance
     model.decision.raisedLabels=find(model.threshold>original);
     model.decision.loweredLabels=find(model.threshold<original);
 end
-if bonuses(j)>0
-    model.sets=dictionary(Y,support,o.maxSets,first,freq,n,power);
+if model.decision.bonus>0
+    model.sets=sets;
     if guard && ~isempty(model.sets.patterns)
         % Sum the corrected ridge scores as a linear estimate of label
         % count. Fit the tolerance on this training sample only.
@@ -131,6 +183,19 @@ if bonuses(j)>0
         model.decision.countTolerance=1.25*sqrt(mean(err.^2));
         model.sets.maxCount=sum(model.sets.patterns,1)+model.decision.countTolerance;
     end
+end
+policies=[];
+if auto
+    % Pool the pre-balance votes. Move halfway toward half the pooled
+    % Micro-F1, only downwards, and never for rare or constant labels.
+    anchor=sum(hits)/max(1,sum(votes)+sum(support));
+    t=model.threshold;
+    relaxed=t;
+    r=fullSupport(:)>limit & support>0 & support<n & t>anchor;
+    relaxed(r)=(t(r)+anchor)/2;
+    under=relaxed;
+    under(votes>=support)=t(votes>=support);
+    policies=[t under relaxed];
 end
 end
 
