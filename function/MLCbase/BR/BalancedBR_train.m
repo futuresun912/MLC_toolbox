@@ -20,22 +20,35 @@ else
     lambda=min(6,max(1,.5*n/d));
     A=br_unit_design(X);
     G=full(A'*A);
+    B=full(A'*double(Y));
+    tune=isfield(p,'penaltyScales') && ~isempty(p.penaltyScales);
+    if tune
+        [lambda,search]=br_gcv(G,B,n,nnz(Y),lambda,p.penaltyScales);
+    end
     G(1:d+2:end)=G(1:d+2:end)+lambda;
     R=chol(G);
-    W=R\(R'\full(A'*double(Y)));
+    W=R\(R'\B);
     step=max(1,floor(2^20/max(L,d+1)));
+    leverages=br_leverage(A,R,step);
+    if issparse(A), A=A'; WT=W'; end
     counts=[];
     for start=1:step:n
         q=start:min(n,start+step-1);
-        F=A(q,:); labels=full(double(Y(q,:)));
-        h=sum((full(F)/R).^2,2);
-        z=bsxfun(@rdivide,F*W-bsxfun(@times,h,labels),max(eps,1-h));
-        counts=br_cut_counts(counts,z',labels');
+        labels=full(double(Y(q,:)))';
+        h=leverages(q)';
+        if issparse(A)
+            score=WT*A(:,q);
+        else
+            score=(A(q,:)*W)';
+        end
+        z=bsxfun(@rdivide,score-bsxfun(@times,h,labels),max(eps,1-h));
+        counts=br_cut_counts(counts,z,labels);
     end
     [cut,globalCut]=br_fit_cuts(counts,sum(Y,1),p);
     model=struct('linear',true,'width',d,'weights',W,'lambda',lambda,...
         'step',step,'threshold',cut,'globalCut',globalCut,'active',any(Y,1)',...
         'constantOne',all(Y,1)','nonempty',all(any(Y,2)));
+    if tune, model.gcv=search; end
 end
 time=toc(timer);
 end

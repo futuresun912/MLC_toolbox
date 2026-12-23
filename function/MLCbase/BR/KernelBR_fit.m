@@ -42,6 +42,9 @@ end
 % inputs may have more columns than would fit a dense query block.
 step=max(1,floor(2^20/max(r,size(Y,1))));
 if ~binary, step=min(step,max(1,floor(2^22/max(1,numel(model.columns))))); end
+% Keep the working set small when applying the landmark map in blocks.
+% Preserve whole-Gram reuse when every training row is a landmark.
+if n>r, step=min(step,max(1,floor(2^17/r))); end
 model.step=step;
 [G,model]=kernelbr_block(model,X(rows,:),n==r);
 % All training rows are landmarks on small datasets. Reuse this exact Gram.
@@ -56,14 +59,16 @@ G=(G+G')/2;
 % direction by 1/r and keeps the other directions unchanged. This
 % suppresses the kernel offset without changing the ridge estimator,
 % avoiding one triangular solve for each training block.
-fast=(n>=2*r && r>=16 && lambda>=.1);
+% GCV requires an identity penalty in the feature coordinates.
+tune=isfield(calibration,'penaltyScales') && ~isempty(calibration.penaltyScales);
+fast=(~tune && n>=2*r && r>=16 && lambda>=.1);
 while true
     if fast
         A=lambda*project(project(G)');
         A=(A+A')/2;
     else
         R=chol(G,'lower');
-        A=lambda*eye(r);
+        if tune, A=zeros(r); else, A=lambda*eye(r); end
     end
     B=zeros(r,size(Y,1));
     % Cache at most 64 MiB of transformed features for calibration.
@@ -79,6 +84,10 @@ while true
         A=A+F*F'; B=B+F*Y(:,q)';
         block=(first-1)/step+1;
         if block<=numel(cache), cache{block}=F; end
+    end
+    if tune
+        [lambda,model.gcv]=br_gcv(A,B,n,nnz(Y),lambda,calibration.penaltyScales);
+        A(1:r+1:end)=A(1:r+1:end)+lambda;
     end
     if ~fast, U=chol(A,'lower'); break; end
     [U,flag]=chol(A,'lower');
@@ -136,6 +145,7 @@ micro=2*tp./max(1,nnz(Y)+predicted);
 best=find(micro==max(micro),1,'last');
 cut=grid(best);
 model.weights=testWeights;
+model.lambda=lambda;
 if ~isempty(calibration)
     [cut,model.globalCut]=br_fit_cuts(counts,sum(Y,2),calibration);
 end

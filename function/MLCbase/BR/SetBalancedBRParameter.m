@@ -8,4 +8,7 @@ p.beta=.85;
 p.shrink=.5;
 p.rareCount=20;
 p.maxLinear=2048;
+% Optional positive multipliers on the map's base ridge penalty.
+% For example, [1 .25 .5 2 4 8] enables training-only generalized CV.
+p.penaltyScales=[];
 end
