@@ -51,8 +51,9 @@ end
 validateattributes(data,{'numeric','logical'},{'2d','real','nonempty'});
 if any(~isfinite(nonzeros_if_sparse(data))), error('MLCT:Data','Features must be finite.'); end
 validateattributes(target,{'numeric','logical'},{'2d','real','nonempty','ncols',size(data,1)});
-if nnz(target)~=nnz(target==1)+nnz(target==-1)
-    error('MLCT:Labels','Expected binary labels.');
+nz=nnz(target); positives=nnz(target==1);
+if nz~=positives && (nz~=numel(target) || nz~=positives+nnz(target==-1))
+    error('MLCT:Labels','Expected 0/1 or -1/+1 labels.');
 end
 target=double(target>0);
 end
