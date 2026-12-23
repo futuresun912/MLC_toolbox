@@ -10,6 +10,7 @@ m=SetALLParams(struct('name',{{'BalancedBR'}}));
 m.param{1}.joint=br_joint_options();
 test_residual(m.param{1});
 test_sets(m.param{1});
+test_grids(m.param{1});
 X=double(rand(64,13)>.72); X(3,:)=0; X(2,:)=X(1,:);
 Y=double(rand(64,7)>.65); Y(:,1)=0; Y(:,2)=1; Y(:,7)=Y(:,3);
 before=rng;
@@ -149,6 +150,26 @@ sets=struct('weight',[1;1],'patterns',[1;0],'prior',.5);
 S=[.375 .75 .9;.625 .6 .9]; H=S>=.5;
 out=br_set_decode(S,[.5;.5],H,sets,.5);
 assert(isequal(out,logical([0 1 1;1 0 1])));
+end
+
+function test_grids(p)
+% Duplicated bonuses force the same decisions through the streaming path.
+Y=zeros(65,600);
+Y(1,1:4:end)=1; Y(32,2:4:end)=1; Y(33,3:4:end)=1; Y(65,4:4:end)=1;
+Y(4,1:5:end)=1;
+Z=.13*Y+.23+.11*reshape(sin(1:numel(Y)),size(Y));
+p.joint.maxContext=0; p.joint.betas=[.25 1 2];
+a=br_joint_fit(flags(Y),Z,Y,p);
+p.joint.bonuses=repmat(p.joint.bonuses,1,3);
+p.joint.betas=sparse(p.joint.betas);
+b=br_joint_fit(flags(Y),Z,Y,p);
+assert(isequal(b.decision.utility,repmat(a.decision.utility,1,3)));
+assert(isequal(b.threshold,a.threshold) && b.decision.bonus==a.decision.bonus);
+% Unique patterns cannot become frequent in any training fold.
+Y=eye(20);
+p.joint=br_joint_options(); p.joint.maxContext=0;
+a=br_joint_fit(flags(Y),.6*Y,Y,p);
+assert(~isfield(a,'sets') && ~any(any(diff(a.decision.utility,1,2))));
 end
 
 function a=flags(Y)

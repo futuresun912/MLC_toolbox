@@ -13,11 +13,24 @@ G=br_unit_gram(A);
 assert(norm(G-full(A'*A),'fro')<1e-8);
 for Y={zeros(901,4),double(rand(901,6)>.8)}
     B=full(A'*Y{1});
-    [a,info,R,W]=br_gcv(G,B,901,nnz(Y{1}),.3,[1 8 .5 .25]);
+    [a,info,R,W,U]=br_gcv(G,B,901,nnz(Y{1}),.3,[1 8 .5 .25]);
     assert(norm(R'*R-G-a*eye(size(G)),'fro')<1e-8);
     assert(norm(W-(R\(R'\B)),'fro')<1e-8);
-    if ~nnz(Y{1}), assert(info.index==1); end
+    assert(norm(U*R-eye(size(G)),'fro')<1e-8);
+    % The kernel path requests a lower factor in the same coordinates as
+    % its fixed-penalty fit, including the zero-response tie case.
+    [b,g,C,V]=br_gcv(G,B,901,nnz(Y{1}),.3,[1 8 .5 .25],true);
+    assert(a==b && norm(C*C'-G-b*eye(size(G)),'fro')<1e-8);
+    assert(norm(V-W,'fro')<1e-8 && norm(info.loss-g.loss,inf)<1e-9);
+    if ~nnz(Y{1}), assert(info.index==1 && g.index==1); end
 end
+% Direct and reused inverse factors must give the same leverage on tall
+% sparse designs. The selected factor can precede the last grid point.
+P=sparse(A(:,1:64));
+P(:,8:end)=0;
+D=full(P'*P);
+[~,~,R,~,U]=br_gcv(D,zeros(64,1),901,0,.3,[1 8 .5 .25]);
+assert(isequal(br_leverage(P,R,93,U),br_leverage(P,R,93)));
 % Without diagnostics, only the selected rows need leverage values.
 % Requesting the full diagonal must produce the same calibrated model.
 X=randn(16900,4); Y=double(rand(4,16900)>.62);
