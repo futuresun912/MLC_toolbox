@@ -8,10 +8,12 @@ function o=br_joint_options(adaptive)
 %   Hamming score, Macro-F1 and Micro-F1, in that order.
 %   f1Blend limits the shift toward an F1 cutoff for non-tail labels.
 %   balanceSupport enables SetGCV's final common-label adjustment.
+%   guard constrains common-label expansion, shares rare-label margins
+%   and checks the size of a proposed label set after decision search.
 o=struct('maxContext',128,'ridge',10,'maxSets',64,...
     'betas',[.85 .75 .95],'bonuses',[0 .25 .5 1],...
     'weights',[1 1 2 4],'adaptive',false,'tailSupport',0,'supportPower',1,...
-    'f1Blend',0,'balanceSupport',false);
+    'f1Blend',0,'balanceSupport',false,'guard',false);
 if nargin>0
     validateattributes(adaptive,{'logical','numeric'},{'scalar','binary'});
     if adaptive

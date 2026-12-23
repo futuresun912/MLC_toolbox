@@ -101,6 +101,7 @@ if adaptive, model.decision.contextWeight=alpha; end
 limit=0;
 if isfield(o,'tailSupport'), limit=double(o.tailSupport); end
 balance=isfield(o,'balanceSupport') && o.balanceSupport;
+guard=isfield(o,'guard') && o.guard;
 if isfield(o,'f1Blend') && o.f1Blend>0
     original=model.threshold;
     [model.threshold,hits,votes]=br_f1_cuts(original,counts,Z,Y,support,fullSupport,limit,...
@@ -112,17 +113,24 @@ elseif limit>0 || balance
 end
 if limit>0
     original=model.threshold;
-    [model.threshold,hits,votes]=br_tail_cuts(original,counts,Z,Y,support,fullSupport,limit,hits,votes);
+    [model.threshold,hits,votes]=br_tail_cuts(original,counts,Z,Y,support,fullSupport,limit,hits,votes,guard);
     model.decision.adjustedLabels=find(model.threshold<original);
 end
 if balance
     original=model.threshold;
-    model.threshold=br_support_cuts(original,counts,n,support,fullSupport,limit,hits,votes);
+    model.threshold=br_support_cuts(original,counts,n,support,fullSupport,limit,hits,votes,guard);
     model.decision.raisedLabels=find(model.threshold>original);
     model.decision.loweredLabels=find(model.threshold<original);
 end
 if bonuses(j)>0
     model.sets=dictionary(Y,support,o.maxSets,first,freq,n,power);
+    if guard && ~isempty(model.sets.patterns)
+        % Sum the corrected ridge scores as a linear estimate of label
+        % count. Fit the tolerance on this training sample only.
+        err=sum(Z,1)-sum(Y,1);
+        model.decision.countTolerance=1.25*sqrt(mean(err.^2));
+        model.sets.maxCount=sum(model.sets.patterns,1)+model.decision.countTolerance;
+    end
 end
 end
 

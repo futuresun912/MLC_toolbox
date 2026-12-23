@@ -21,6 +21,9 @@ if ~isscalar(strength)
     [value,idx]=max(cache.products+prior,[],1);
     use=value>cache.best;
     use(:,:,strength==0)=false;
+    if isfield(sets,'maxCount')
+        use=use & sum(S,1)<=reshape(sets.maxCount(idx),size(idx));
+    end
     H=reshape(H(:,:,ones(1,numel(strength))),L,[]);
     H(:,use(:))=sets.patterns(:,idx(use));
     H=reshape(H,L,N,numel(strength));
@@ -29,5 +32,10 @@ end
 values=bsxfun(@plus,cache.products,strength*sets.prior);
 [value,idx]=max(values,[],1);
 use=value>cache.best;
+% Decline a frequent set when its size falls too far below the count
+% estimated from this example's scores. Keep the independent decisions.
+if isfield(sets,'maxCount') && any(use)
+    use=use & sum(S,1)<=reshape(sets.maxCount(idx),1,[]);
+end
 H(:,use)=sets.patterns(:,idx(use));
 end

@@ -1,7 +1,8 @@
-function cut=br_support_cuts(cut,counts,n,support,fullSupport,limit,hits,votes)
+function cut=br_support_cuts(cut,counts,n,support,fullSupport,limit,hits,votes,guard)
 %BR_SUPPORT_CUTS Adjust common-label cutoffs using the existing histograms.
 %   The calibration sample supplies all counts except the rarity check.
 %   Evaluate the rules against the same off-grid baseline, before decoding.
+if nargin<9, guard=false; end
 r=find(fullSupport(:)>limit & support>0 & support<n);
 if isempty(r), return; end
 micro=2*sum(hits)/max(1,sum(votes)+sum(support));
@@ -20,6 +21,19 @@ j(~found)=numel(grid);
 idx=sub2ind(size(pp),(1:numel(r))',j);
 floorF1=max(local,.5*micro/sqrt(max(1,card)));
 lower=v<target & tp(idx)>h & 2*(tp(idx)-h)>=floorF1.*(pp(idx)-v);
+if guard && any(lower)
+    % If the proposed move admits too many false positives, back off to
+    % the closest feasible cutoff toward the original decision. Keep the
+    % original if no move recovers a hit at the required precision.
+    k=find(lower);
+    dt=tp(k,:)-h(k);
+    dp=pp(k,:)-v(k);
+    feasible=dt>0 & 2*dt>=max(local(k),.5*micro).*dp;
+    feasible=feasible & (1:numel(grid))<=j(k);
+    [found,col]=max(feasible(:,end:-1:1),[],2);
+    lower(k)=found;
+    j(k)=numel(grid)+1-col;
+end
 cut(r(lower))=reshape(grid(j(lower)),[],1);
 % For excess votes, raise the cutoff in proportion to the imbalance.
 % Reject moves that reduce pooled F1 in isolation or cost over .05 in
