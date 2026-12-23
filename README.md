@@ -80,9 +80,58 @@ assert(isequal(check.fold,info.fold))
 - For either map, the fit estimates leave-one-response-out scores on the training rows. A pooled cutoff and one cutoff per label maximize F-beta on a grid from 0.05 to 0.65 in steps of 0.01. Ties favor higher cutoffs. With `s` training positives the local weight is `shrink*s/(s+rareCount)`, or zero if no candidate recovers a positive. The defaults are `beta=0.85`, `shrink=0.5` and `rareCount=20`. Calibration precedes the nonempty safeguard and never uses held-out labels. Ranking metrics use the original scores.
 - To change these settings, use `addAllpath`, then `m=SetALLParams(struct('name',{{'BalancedBR'}}))`, edit `m.param{1}` and pass `o.methods={m}`. Keep tuning inside the training data. Terminal classifiers such as BR cannot be followed by another classifier in the same pipeline.
 
+## Learning from related labels
+
+Try `JointBR` for Micro-F1 and exact match, or `JointGCV` for Macro-F1 and label AUC. Both are optional `mlc_run` presets that use the BalancedBR fitter. The original defaults and the paper implementations are unchanged.
+
+~~~matlab
+o = struct('methods',{{'BalancedBR','GCVBR','JointBR','JointGCV'}});
+[mu,se,V,info] = mlc_run('scene',o);
+d = info.decision{1,3};       % First outer fold, JointBR
+disp([d.beta d.bonus])
+disp(d.utility)               % Rows follow d.betas, columns follow d.bonuses
+~~~
+
+1. **Correct the scores.** On the outer training fold, fit a ridge regression to the residuals of the base leave-one-response-out predictions. Use each selected label score and its positive excess over 0.2 as inputs. Up to 128 labels with the largest minority counts provide context. All labels are predicted. The correction has an unpenalized intercept and ridge penalty 10. This step can change rankings. JointGCV first selects the base ridge penalty by GCV and uses `shrink=0.75`. JointBR keeps the fixed base penalty and `shrink=0.5`.
+2. **Calibrate decisions.** Try F-beta cutoffs with beta in `[.85 .75 .95]` and label-set bonuses in `[0 .25 .5 1]`. Score candidates by a weighted average of exact match, Hamming score, Macro-F1 and Micro-F1 with weights `[1 1 2 4]`. For each of three validation groups, fit thresholds and count label sets on the remaining calibration examples. The score maps stay fixed, with a leave-one-out correction for the residual fit conditional on its inputs. The utility grid is an internal selection criterion. Use outer folds for performance estimates.
+3. **Allow new combinations.** Up to 64 training label sets seen at least twice can compete with independent thresholding. A set earns its bonus times the square root of its frequency. Flipping a label costs its absolute threshold margin multiplied by `max(1,(mean(support)+1)/(support+1))`. A pattern must beat the unconstrained threshold solution. Otherwise keep the usual decisions, including the nonempty safeguard. A zero bonus disables replacement. This step preserves the continuous scores.
+
+The base fit uses every training row. A reproducible sample of at most 16,384 rows limits the extra score buffer to 64 MiB. The decision search evaluates up to 4,096 of these rows, with a smaller cap for many labels. If fewer than 12 calibration rows fit, the model retains ordinary F-beta calibration and `info.decision` is empty for that split. To adjust [the options](function/MLCbase/BR/br_joint_options.m), configure the underlying model directly.
+
+~~~matlab
+addAllpath
+m = SetALLParams(struct('name',{{'BalancedBR'}}));
+m.param{1}.joint = br_joint_options();
+m.param{1}.joint.weights = [1 4 1 2];  % Put more weight on Hamming score
+% m.param{1}.joint.maxSets = 0;        % Disable label-set bonuses
+% m.param{1}.joint.maxContext = 0;     % Disable residual correction
+[mu,~,~,info] = mlc_run('scene',struct('methods',{{m}}));
+~~~
+
+### Three paired trials
+
+[Joint results](tests/joint_results.csv) include both new presets on all 451 splits. [Earlier results](tests/gcv_results.csv) supply the two baselines for trials 1 and 2. Trial 3 includes the baselines and component comparisons. Each dataset contributes equally after averaging folds. Trial 1 includes Image's fixed split. Trials 2 and 3 repartition the same 30 other datasets. Some first-trial folds informed development. These results measure sensitivity to partitions on familiar datasets.
+
+| Trial | Preset | Exact match | Hamming score | Macro-F1 | Micro-F1 | Label AUC | Average precision |
+|---:|---|---:|---:|---:|---:|---:|---:|
+| 1 | JointBR | 0.20183 | 0.93936 | 0.31246 | 0.52242 | 0.81577 | 0.59396 |
+| 1 | JointGCV | 0.20241 | 0.93796 | 0.31944 | 0.52061 | 0.82305 | 0.59549 |
+| 2 | JointBR | 0.19064 | 0.94123 | 0.30151 | 0.51710 | 0.81444 | 0.58638 |
+| 2 | JointGCV | 0.19021 | 0.94057 | 0.30933 | 0.51609 | 0.82304 | 0.58811 |
+| 3 | BalancedBR | 0.17588 | 0.94149 | 0.29167 | 0.50836 | 0.80668 | 0.57881 |
+| 3 | GCVBR | 0.17337 | 0.93989 | 0.30211 | 0.50989 | 0.81517 | 0.58126 |
+| 3 | JointBR | 0.19107 | 0.94205 | 0.30170 | 0.51788 | 0.81374 | 0.58659 |
+| 3 | JointGCV | 0.19070 | 0.94049 | 0.30933 | 0.51604 | 0.82238 | 0.58811 |
+
+JointGCV improved all 15 dataset means over GCVBR in each trial. Exact match improved on 26/31, 25/30 and 26/30 datasets. Gains varied by task. In trial 1, Micro-F1 fell by 0.02492 on Image. JointBR improved 15, 14 and 15 means relative to BalancedBR. Its Hamming score was lower on 20, 19 and 20 datasets respectively, despite a higher mean in trials 1 and 3. See the GCV section below for the first two baseline trials.
+
+In trial 3, `Context` adds only the residual correction to BalancedBR. Micro-F1 rose from 0.50836 to 0.51618. `Tuned` also selects beta, raising Macro-F1 from 0.29562 to 0.30203. Allowing label-set bonuses in JointBR raised exact match from 0.17654 to 0.19107 (26 wins, 4 ties), with Micro-F1 changing from 0.51793 to 0.51788. All 11 ranking measures agreed across these three variants on every split.
+
+On the [first split of nine datasets](tests/joint_timings.csv), fit and prediction took 4.98 s for BalancedBR, 6.71 s for GCVBR, 5.96 s for JointBR and 8.55 s for JointGCV. We rotated the four methods after warm-up, then summed per-dataset medians over four runs. This separate timing check used a single GNU Octave 9.4.0 process with one BLAS thread. Full benchmark jobs ran concurrently. Use their times only as a guide.
+
 ## Choosing a ridge penalty automatically
 
-Use the optional `GCVBR` preset in `mlc_run` when Macro-F1 or label AUC matters most. For exact match, Hamming score or a smaller training budget, start with `BalancedBR`. Both run in MATLAB and GNU Octave with no Python dependency. The default methods remain BR and KernelBR.
+Use `GCVBR` to tune the base ridge penalty without learning label context. The four presets run in MATLAB and GNU Octave with no Python dependency.
 
 ~~~matlab
 o = struct('methods',{{'BalancedBR','GCVBR'}},'trials',[1 2]);
@@ -208,6 +257,11 @@ benchmark_calibration('comparison.csv',{'flags','image'})
 benchmark_gcv('gcv-trial1.csv',{'flags','image'},1)
 % Run the full second trial on a fresh output path
 % benchmark_gcv('gcv-trial2.csv',[],2)
+% Reproduce joint_results.csv in three parts, then time the four presets
+% benchmark_joint('joint1.csv',[],1,{'JointBR','JointGCV'})
+% benchmark_joint('joint2.csv',[],2,{'JointBR','JointGCV'})
+% benchmark_joint('joint3.csv',[],3,{'BalancedBR','GCVBR','Context','Tuned','JointBR','JointGCV'})
+% benchmark_joint_time('times.csv')
 % Compare against a local checkout of 5b93350
 % benchmark_br_pair('fit.csv','/absolute/path/to/old',{'flags','scene'},'eval.csv')
 % benchmark_kernel_pair('scene','/absolute/path/to/previous/MLC_toolbox')

@@ -9,6 +9,8 @@ function [mu,se,values,info]=mlc_run(dataset,opts)
 %   Use opts.foldId on a named dataset to replay info.fold without
 %   loading the feature matrix by hand. Fixed partitions are protected.
 %   Use opts.metrics='core' for only exact, Hamming score, macro and micro F1.
+%   'JointBR' fits label context and tunes decisions. 'JointGCV' also
+%   chooses the ridge penalty. See info.decision for the utility grid.
 %   'GCVBR' selects a ridge penalty on each training partition. See
 %   info.penalty and info.gcv for the selected values and search details.
 %   Results use stored trial 1 unless overridden. Output storage is opt-in.
@@ -87,7 +89,7 @@ info.metrics=[{'seconds'} names]; info.methods=cell(1,M);
 info.trials=o.trials; info.fold=ids; info.source=source;
 info.seed=zeros(1,B); info.trainSeconds=zeros(B,M); info.testSeconds=zeros(B,M);
 info.evalSeconds=zeros(B,M);
-info.penalty=nan(B,M); info.gcv=cell(B,M);
+info.penalty=nan(B,M); info.gcv=cell(B,M); info.decision=cell(B,M);
 info.columns=cell(1,B); info.selectionSeconds=zeros(1,B);
 pipelines=cell(1,M);
 for i=1:M
@@ -124,6 +126,7 @@ for r=1:numel(o.trials)
             if numel(method.name)==1 && any(strcmp(method.name{1},{'BalancedBR','KernelBR'}))
                 info.penalty(b,i)=m.lambda;
                 if isfield(m,'gcv'), info.gcv{b,i}=m.gcv; end
+                if isfield(m,'decision'), info.decision{b,i}=m.decision; end
             end
             timer=tic; [s,~,h]=MLC_test(A,C,T,m,method);
             info.testSeconds(b,i)=toc(timer);
@@ -182,13 +185,19 @@ end
 
 function [m,name]=configure(item,paperRoot)
 if iscellstr(item) && isscalar(item), item=item{1}; end %#ok<ISCLSTR>
-if (ischar(item) || (isstring(item) && isscalar(item))) && strcmp(item,'GCVBR')
-    % A runner preset for the same BalancedBR fitter and prediction rule.
+if (ischar(item) || (isstring(item) && isscalar(item))) && ...
+        any(strcmp(item,{'GCVBR','JointBR','JointGCV'}))
+    name=char(item);
     m=SetALLParams(struct('name',{{'BalancedBR'}}));
-    m.param{1}.penaltyScales=[1 .25 .5 2 4 8];
-    m.param{1}.beta=.9;
-    m.param{1}.shrink=.75;
-    name='GCVBR';
+    if ~strcmp(name,'JointBR')
+        m.param{1}.penaltyScales=[1 .25 .5 2 4 8];
+        m.param{1}.shrink=.75;
+    end
+    if strcmp(name,'GCVBR')
+        m.param{1}.beta=.9;
+    else
+        m.param{1}.joint=br_joint_options();
+    end
     return
 end
 if isstruct(item)
