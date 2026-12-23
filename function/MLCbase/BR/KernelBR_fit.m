@@ -100,6 +100,7 @@ if fast, testWeights=project(W); else, testWeights=R'\W; end
 % Leave-one-response-out scores for this fixed training feature map.
 % With h_i the smoother diagonal, prediction without i is
 % (fitted_i - h_i y_i)/(1-h_i). No test label or test statistic is used.
+[sample,loo]=br_joint_sample(calibration,n,size(Y,1));
 counts=[];
 grid=.05:.025:.55;
 tp=zeros(size(grid)); predicted=tp;
@@ -125,7 +126,12 @@ for first=1:step:n
     labels=full(Y(:,q));
     z=bsxfun(@rdivide,W'*F-bsxfun(@times,h,labels),max(eps,1-h));
     if ~isempty(calibration)
-        counts=br_cut_counts(counts,z,labels);
+        if ~isempty(sample)
+            take=sample>=first & sample<=q(end);
+            loo(:,take)=z(:,sample(take)-first+1);
+        else
+            counts=br_cut_counts(counts,z,labels);
+        end
         if nargout<2, continue; end
     end
     % histc groups all candidates in one pass. The final bin is +Inf.
@@ -146,13 +152,17 @@ best=find(micro==max(micro),1,'last');
 cut=grid(best);
 model.weights=testWeights;
 model.lambda=lambda;
-if ~isempty(calibration)
+if ~isempty(calibration) && isempty(sample)
     [cut,model.globalCut]=br_fit_cuts(counts,sum(Y,2),calibration);
 end
 model.threshold=cut;
 model.active=any(Y,2);
 model.constantOne=all(Y,2);
 model.nonempty=all(any(Y,1));
+if ~isempty(sample)
+    model=br_joint_fit(model,loo,Y(:,sample),calibration);
+    cut=model.threshold;
+end
 if nargout>1
     diagnostics=struct('centers',rows,'threshold',cut,'leverage',leverages,...
         'thresholds',grid,'looMicro',micro,'nonempty',model.nonempty);

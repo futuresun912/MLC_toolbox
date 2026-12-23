@@ -1,5 +1,9 @@
 function [decisions,scores]=br_decisions(model,scores)
 %BR_DECISIONS Respect constant labels and the training nonempty constraint.
+if isfield(model,'context')
+    c=model.context;
+    scores=scores+bsxfun(@plus,c.weights*br_joint_features(scores,c.columns),c.bias);
+end
 scores(~model.active,:)=0; scores(model.constantOne,:)=1;
 decisions=bsxfun(@ge,scores,model.threshold);
 if model.nonempty
@@ -10,5 +14,8 @@ if model.nonempty
         [~,j]=max(scores(labels,empty),[],1);
         decisions(sub2ind(size(decisions),reshape(labels(j),1,[]),reshape(empty,1,[])))=true;
     end
+end
+if isfield(model,'sets')
+    decisions=br_set_decode(scores,model.threshold,decisions,model.sets,model.decision.bonus);
 end
 end

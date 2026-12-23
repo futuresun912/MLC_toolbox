@@ -31,6 +31,7 @@ else
     step=max(1,floor(2^20/max(L,d+1)));
     leverages=br_leverage(A,R,step);
     if issparse(A), A=A'; WT=W'; end
+    [sample,loo]=br_joint_sample(p,n,L);
     counts=[];
     for start=1:step:n
         q=start:min(n,start+step-1);
@@ -42,13 +43,22 @@ else
             score=(A(q,:)*W)';
         end
         z=bsxfun(@rdivide,score-bsxfun(@times,h,labels),max(eps,1-h));
-        counts=br_cut_counts(counts,z,labels);
+        if ~isempty(sample)
+            take=sample>=start & sample<=q(end);
+            loo(:,take)=z(:,sample(take)-start+1);
+        else
+            counts=br_cut_counts(counts,z,labels);
+        end
     end
-    [cut,globalCut]=br_fit_cuts(counts,sum(Y,1),p);
     model=struct('linear',true,'width',d,'weights',W,'lambda',lambda,...
-        'step',step,'threshold',cut,'globalCut',globalCut,'active',any(Y,1)',...
+        'step',step,'active',any(Y,1)',...
         'constantOne',all(Y,1)','nonempty',all(any(Y,2)));
     if tune, model.gcv=search; end
+    if isempty(sample)
+        [model.threshold,model.globalCut]=br_fit_cuts(counts,sum(Y,1),p);
+    else
+        model=br_joint_fit(model,loo,Y(sample,:)',p);
+    end
 end
 time=toc(timer);
 end
