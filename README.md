@@ -2,11 +2,11 @@
 
 Build multi-label classifiers from ordered MATLAB or GNU Octave stages. [Sample.m](Sample.m) compares BR, KernelBR and BalancedBR on all five stored Enron folds. The default benchmark requires only this checkout. It does not call FastXML, LIBSVM, LIBLINEAR or a MEX file.
 
-[Toolbox paper](https://arxiv.org/abs/1704.02592) · [Citation and BibTeX](#citation)
+[Automatic calibration](#automatic-decision-calibration) · [Reproduce](#reproduce) · [Toolbox paper](https://arxiv.org/abs/1704.02592) · [Citation and BibTeX](#citation)
 
 ## Start here
 
-Run from the repository root.
+A standard Git clone is sufficient. Run from the repository root. Recursive clones skip the optional FastXML `Tools` submodule. The original import recorded its commit without an upstream URL. The toolbox leaves that URL empty and skips automatic updates in [.gitmodules](.gitmodules). The legacy FastXML examples that use `Tools` require a separately verified copy.
 
 ~~~matlab
 Sample
@@ -33,7 +33,7 @@ Inputs to the classifiers are N × D features and **N × L labels**. Packaged MA
 - `V` is metrics × splits × methods, in trial-major order. The reported standard error is descriptive across splits. A single fixed test split gives NaN. Set `o.metrics='core'` to compute only exact match, Hamming score, Macro-F1 and Micro-F1.
 - `o.folds` defaults to 5. The supplied 3-, 5- and 10-fold indices have ten trials. Choose columns with `o.trials=[1 2]`. The default is trial 1. Use `o.splitSeed` to request newly generated folds. Unindexed files use seed 17 by default. `o.seed` controls estimator seeds separately and defaults to 17. Changing the method order leaves the split and method seeds unchanged.
 - Image uses its predefined 400/200 split. A fold ID of zero denotes a training-only row. Ignore these rows in stored predictions. Scores there are NaN. The fixed split cannot be shuffled. On a named dataset, pass `o.foldId = info.fold` to reuse saved partitions or provide a logical test mask. Omit `splitSeed` and index the supplied columns starting at trial 1.
-- For custom data, pass `struct('data',X,'target',Y','indices',ids)` as the first argument, where Y is N × L with 0/1 or −1/+1 labels. Supply one column of consecutive fold IDs per trial or a single 0/1 train/test indicator.
+- For custom data, pass `struct('data',X,'target',Y','indices',ids)` as the first argument, where Y is N × L with 0/1 or −1/+1 labels. Use one encoding throughout. Mixed −1/0/+1 targets are rejected. Supply one column of consecutive fold IDs per trial or a single 0/1 train/test indicator.
 
 ## Fit, reuse and customize
 
@@ -63,6 +63,60 @@ disp(results{1}{1})
 ~~~
 
 [conductExpriments](conductExpriments.m) keeps the original spelling and nested cell outputs. Numeric dimensions and simple single-operation expressions such as `numF*0.5` or `numL/2` are supported for PCA and OPLS. Use explicit numbers for more complex expressions. In the runner, pass configured method structs as cells in `o.methods`.
+
+## Automatic decision calibration
+
+Use `AutoGCV` to choose a cutoff policy inside each training fold. It is an optional extension. The default comparison still uses BR and KernelBR.
+
+~~~matlab
+[mu,se,V,info] = mlc_run('yeast',struct('methods',{{'AutoGCV'}}));
+d = info.decision{1,1};
+disp(d.strategy)
+disp(d.strategyNames)
+disp(d.strategyUtility)
+~~~
+
+AutoGCV keeps GuardGCV's continuous scores, ridge penalty, F-beta and set bonus. It checks rare-label evidence and uses a second three-way comparison to select one of three policies for common labels. No external tuner or separate validation file is needed.
+
+| Policy | Which common labels can receive extra predictions? |
+|---|---|
+| `guarded` | None. Keep the support-adjusted thresholds. |
+| `under` | Labels with fewer predicted than observed positives before support balancing. |
+| `all` | Every eligible common label. |
+
+<details>
+<summary>Calibration rules and safeguards</summary>
+
+- **Rare labels.** A rare label has 1–20 positives in the full training fold. When the best pooled rare F1 on the calibration grid is zero or below one sixth of the initial pooled Micro-F1, disable threshold sharing across empty score intervals. First apply the usual evidence check for recovering positives. If a label still has only false positives, use the first higher grid cutoff that removes them all, when available. See [br_tail_cuts](function/MLCbase/BR/br_tail_cuts.m) and `d.raisedRareLabels`.
+- **Common labels.** Consider nonconstant calibration labels with over 20 full training positives. A selected cutoff above half the pooled calibration Micro-F1 moves halfway toward that value. This uses the counts after rare calibration and before support balancing. Extra predictions preserve the nonempty fallback. Frequent sets still compete using the original margins.
+- **Selection.** [br_joint_fit](function/MLCbase/BR/br_joint_fit.m) refits thresholds, set counts and the count tolerance on two groups and scores the third, rotating through the bounded training sample of up to 4,096 rows. It holds the score map, beta and bonus fixed. Each internal fit excludes its validation rows from label counts. Utility weights exact match, Hamming score, Macro-F1 and Micro-F1 by 2, 1, 2 and 4. Ties favor the first policy in the table. These utilities are for selection. Evaluate generalization on separate outer test rows.
+- **Small samples.** With fewer than 12 usable calibration rows the joint stage is skipped and `info.decision{fold,method}` is empty. Custom GuardGCV pipelines can enable this search with `joint.auto=true`.
+
+</details>
+
+### Paired validation
+
+[Trial 8](tests/auto_results.csv) compares four methods on the same 150 folds of 30 datasets. We inspected trial 8 after fixing the rules. These are different partitions of familiar datasets. The three reference methods ran at [5eb15d0](https://github.com/futuresun912/MLC_toolbox/tree/5eb15d00166792c1de08b9c129cdeebd99455a44). Each of the first four scores averages folds within datasets, then weights datasets equally. Rare precision and recall pool counts across folds and datasets.
+
+| Method | Exact match | Hamming score | Macro-F1 | Micro-F1 | Rare precision | Rare recall |
+|---|---:|---:|---:|---:|---:|---:|
+| F1GCV | 0.19037 | 0.94134 | 0.31182 | 0.51743 | 0.48043 | 0.06693 |
+| SetGCV | 0.19584 | 0.94160 | 0.32206 | 0.51560 | 0.48268 | 0.06677 |
+| GuardGCV | 0.19440 | 0.94171 | 0.32198 | 0.51722 | 0.44012 | 0.07288 |
+| AutoGCV | 0.19376 | 0.94085 | 0.32186 | 0.51863 | 0.47609 | 0.07238 |
+
+AutoGCV had the highest mean Micro-F1 in each of the three comparisons. In trial 8 it gained 0.141 percentage points over GuardGCV (23 datasets up, 4 tied, 3 down) and 0.120 points over F1GCV. Combining the Corel16k variants and RCV1 subsets into one mean each reduced the gain over GuardGCV to 0.079 points. AutoGCV selected `guarded`, `under` and `all` on 23, 16 and 111 folds respectively.
+
+The rare-label change removed 79 false positives and lost three true positives compared with GuardGCV. All of that count change came from CAL500 and Corel5k. Rare recall remains low. GuardGCV retained a slightly higher mean Macro-F1 and Hamming score, and SetGCV led on exact match. Use validation data to pick a different preset if those measures matter more.
+
+Across trials 1, 7 and 8, all 11 ranking metrics matched on all 451 paired splits. Trial 1 informed development and includes Image's one fixed split. For trials 1 and 7 the [summary function](tests/summarize_auto.m) joins the new results to [F1GCV](tests/f1_results.csv), [SetGCV](tests/set_results.csv) and [GuardGCV](tests/guard_results.csv) by dataset, partition and fold. Run `addpath('tests')` followed by `summary = summarize_auto();` to verify the pairs and print the three comparisons.
+
+[Timing](tests/auto_timings.csv) on 11 datasets gave 5.970 s for GuardGCV and 6.688 s for AutoGCV (+12.0%). All 677,089 continuous scores matched. We used trial 1, fold 1, Octave 9.4.0 and a single BLAS thread. After warm-up we alternated methods and summed per-dataset medians of four fit-plus-predict runs. Machine load affects timing.
+
+## Reference methods and benchmarks
+
+<details>
+<summary>BalancedBR, GuardGCV, SetGCV and earlier GCV presets</summary>
 
 ## Calibrated binary relevance
 
@@ -328,8 +382,14 @@ Compared with [5b93350](https://github.com/futuresun912/MLC_toolbox/tree/5b93350
 - [Evaluation alone](tests/evaluation_timings.csv) took 8.05 s before and 7.22 s after, summing per-dataset medians of four alternating-order pairs after warm-up. All 465 fields agreed on the same first-split scores and decisions. Twenty-four datasets ran faster.
 - All timings used GNU Octave 9.4.0 with one BLAS thread per worker on a shared CPU. Concurrent jobs can affect elapsed time.
 
+</details>
+
+<details>
+<summary>Implementation notes and BR, KernelBR and BalancedBR results</summary>
+
 ## What changed
 
+- KernelBR and its calibrated variants ignore constant continuous training columns even when roundoff leaves a nonzero standard deviation. A single constant continuous feature now gives an intercept-only map.
 - BR shares a single multi-output ridge solve. The default penalty of 0.1 includes the intercept. Wide designs use a sample-space system. First-order rCC uses Schur complements for the added parent columns. Its default linear soft feedback can yield the same decisions as BR. Use explicit parent thresholds or sample subsets in ECC for different behavior.
 - MLKNN uses blocked Euclidean neighbors. Its default type 2 averages 25 neighboring label vectors. Type 1 fits smoothed ML-kNN probabilities with leave-one-out counts. Training excludes the specific query index even when feature vectors repeat.
 - PCA and OPLS work on the smaller Gram matrix. The native CLMLC pipeline fits OPLS, clusters examples and predicts groups of labels. Graph construction handles absent labels and spectral clustering uses the lowest Laplacian eigenvectors. Native CLMLC and the companion CLMLC_V13 preset are separate implementations.
@@ -362,6 +422,8 @@ Compared with [5b93350](https://github.com/futuresun912/MLC_toolbox/tree/5b93350
 **Earlier linear comparisons.** The faster linear BR preserved all 50,057,473 decisions of [the original ridge BR](https://github.com/futuresun912/MLC_toolbox/tree/b8f081678669539c90b90ac78e957cb7c7306eec) using common inputs, splits and SCut.
 
 On the first split of each of Flags, Emotions, CAL500, Scene, Yeast, Image and Enron, an alternating-order comparison measured 0.491 s → 0.195 s for ridge BR and 18.445 s → 0.454 s for ridge rCC. All 47,296 decisions per method agreed. Enron accounts for most of the chain speedup. Timings are indicative on a shared CPU with GNU Octave 9.4.0 and one BLAS thread per worker. The [paired timing rows](tests/ridge_timings.csv) include differences on small tasks.
+
+</details>
 
 ## Companion research methods
 
@@ -406,6 +468,14 @@ The smaller panel below averages CAL500, Emotions, Enron, Flags, Image, Scene an
 ~~~matlab
 addpath('tests')
 test_toolbox()
+% Check the archived results, or repeat a four-method comparison
+summary = summarize_auto();
+% methods = {'F1GCV','SetGCV','GuardGCV','AutoGCV'};
+% benchmark_adaptive('comparison8.csv',[],8,methods)
+% fresh = summarize_auto('comparison8.csv');
+% benchmark_adaptive('auto1.csv',[],1,'AutoGCV')
+% benchmark_adaptive('auto7.csv',[],7,'AutoGCV')
+% benchmark_guard_time('auto-time.csv',[],true)
 benchmark_calibration('comparison.csv',{'flags','image'})
 % Omit the dataset list to run the first trial on all 31 datasets
 benchmark_gcv('gcv-trial1.csv',{'flags','image'},1)

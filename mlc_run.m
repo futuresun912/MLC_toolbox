@@ -15,6 +15,7 @@ function [mu,se,values,info]=mlc_run(dataset,opts)
 %   'F1GCV' keeps JointGCV scores and refines common and rare cutoffs.
 %   'SetGCV' balances over- and under-predicted common labels after F1GCV.
 %   'GuardGCV' adds precision, rare-label and set-size checks to SetGCV.
+%   'AutoGCV' validates common-label policies and checks rare precision.
 %   'GCVBR' selects a ridge penalty on each training partition. See
 %   info.penalty and info.gcv for the selected values and search details.
 %   Results use stored trial 1 unless overridden. Output storage is opt-in.
@@ -43,8 +44,9 @@ if isstruct(dataset)
         error('MLCT:Data','Features must be finite.');
     end
     validateattributes(target,{'numeric','logical'},{'2d','real','nonempty','ncols',size(X,1)});
-    if nnz(target)~=nnz(target==1)+nnz(target==-1)
-        error('MLCT:Target','Expected binary targets.');
+    nz=nnz(target); positives=nnz(target==1);
+    if nz~=positives && (nz~=numel(target) || nz~=positives+nnz(target==-1))
+        error('MLCT:Target','Expected 0/1 or -1/+1 targets.');
     end
 else
     if ~isempty(o.foldId) && ~isempty(o.splitSeed)
@@ -190,7 +192,7 @@ end
 function [m,name]=configure(item,paperRoot)
 if iscellstr(item) && isscalar(item), item=item{1}; end %#ok<ISCLSTR>
 if (ischar(item) || (isstring(item) && isscalar(item))) && ...
-        any(strcmp(item,{'GCVBR','JointBR','JointGCV','AdaptiveGCV','F1GCV','SetGCV','GuardGCV'}))
+        any(strcmp(item,{'GCVBR','JointBR','JointGCV','AdaptiveGCV','F1GCV','SetGCV','GuardGCV','AutoGCV'}))
     name=char(item);
     m=SetALLParams(struct('name',{{'BalancedBR'}}));
     if ~strcmp(name,'JointBR')
@@ -200,14 +202,19 @@ if (ischar(item) || (isstring(item) && isscalar(item))) && ...
     if strcmp(name,'GCVBR')
         m.param{1}.beta=.9;
     else
-        joint=br_joint_options(any(strcmp(name,{'AdaptiveGCV','F1GCV','SetGCV','GuardGCV'})));
-        if any(strcmp(name,{'F1GCV','SetGCV','GuardGCV'}))
+        auto=strcmp(name,'AutoGCV');
+        guard=auto || strcmp(name,'GuardGCV');
+        balance=guard || strcmp(name,'SetGCV');
+        refine=balance || strcmp(name,'F1GCV');
+        joint=br_joint_options(refine || strcmp(name,'AdaptiveGCV'));
+        if refine
             joint.adaptive=false;
             joint.f1Blend=.25;
-            if any(strcmp(name,{'SetGCV','GuardGCV'}))
+            if balance
                 joint.weights=[2 1 2 4];
                 joint.balanceSupport=true;
-                joint.guard=strcmp(name,'GuardGCV');
+                joint.guard=guard;
+                joint.auto=auto;
             end
         end
         m.param{1}.joint=joint;

@@ -1,0 +1,6 @@
+# The 2017 FastXML import recorded a gitlink without a source URL.
+# Leave this optional dependency local until its upstream is verified.
+[submodule "function/OutSource/FastXML_PfastreXML/Tools"]
+	path = function/OutSource/FastXML_PfastreXML/Tools
+	url =
+	update = none
