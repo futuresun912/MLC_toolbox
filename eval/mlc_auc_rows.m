@@ -34,16 +34,16 @@ for first=1:step:L
     p=p(valid); y=y(:,valid);
     [s,order]=sort(block(:,valid),1,'ascend');
     hit=y(bsxfun(@plus,order,n*(0:numel(p)-1)));
-    distinct=s(1:end-1,:)~=s(2:end,:);
-    if all(distinct(:))
+    % At a tie, assign every positive the average of its group's first
+    % and last ranks. Use column-major group boundaries across the block.
+    tied=s(1:end-1,:)==s(2:end,:);
+    if ~any(tied(:))
         positiveRanks=(1:n)*double(hit);
     else
-        % Mid-ranks give a tied positive-negative pair half credit.
-        edge=true(1,numel(p));
-        left=cummax(bsxfun(@times,(1:n)',[edge; distinct]),1);
-        reverse=cummax(bsxfun(@times,(1:n)',[edge; flipud(distinct)]),1);
-        mid=(left+(n+1)-flipud(reverse))/2;
-        positiveRanks=sum(hit.*mid,1);
+        [hi,lo]=mlc_tie_bounds(tied,hit);
+        [~,j]=find(hit);
+        mid=(lo+hi)/2-n*(j-1);
+        positiveRanks=accumarray(j,mid,[numel(p) 1])';
     end
     total=total+sum((positiveRanks-p.*(p+1)/2)./(p.*(n-p)));
     used=used+numel(p);

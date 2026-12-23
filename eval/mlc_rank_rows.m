@@ -33,45 +33,50 @@ for first=1:step:n
         if ~any(count), continue; end
         keep=p<=t;
         head=full(sparse(j(keep),p(keep),ones(nnz(keep),1),m,t));
-        % Positions arrive in rank order within each example. The ordinal
-        % number of each positive gives the numerator of its precision.
-        offsets=[0;cumsum(count)];
-        ordinal=(1:numel(j))'-offsets(j);
-        ap=ap+sum(accumarray(j,ordinal./p,[m 1])./max(1,count));
-        last=p(offsets(find(count)+1));
-        cov=cov+sum(last-1);
-        valid=count>0 & count<L;
-        wins=count(valid).*(L-count(valid))-loss(valid);
     else
-        block=full(scores(ix,:));
+        block=full(scores(ix,:))';
         if any(~isfinite(block(:)))
             error('MLC:Score','Every score must be finite.');
         end
-        [s,order]=sort(block,2,'descend');
-        z=full(labels(ix,:));
-        hit=z(bsxfun(@plus,(1:m)',(order-1)*m));
-        seen=cumsum(hit,2);
-        count=seen(:,end);
-        head=hit(:,pos);
-        ap=ap+sum(sum(bsxfun(@rdivide,hit.*seen,1:L),2)./max(1,count));
-        last=max(bsxfun(@times,hit,1:L),[],2);
-        cov=cov+sum(max(0,last-1));
-        % At each negative, count positives preceding the entire tie group.
-        % The count is monotone, so cummax fills all tied positions in a row.
-        valid=count>0 & count<L;
-        if any(valid)
-            prior=seen-hit;
-            prior(:,2:end)=prior(:,2:end).*(s(:,1:end-1)~=s(:,2:end));
-            better=sum(cummax(prior,2).*(~hit),2);
-            wins=better(valid);
+        % Keep the ranked labels of each example contiguous in memory.
+        [s,order]=sort(block,1,'descend');
+        z=full(labels(ix,:))';
+        hit=z(bsxfun(@plus,order,L*(0:m-1)));
+        count=sum(hit,1)';
+        if ~any(count), continue; end
+        head=hit(pos,:)';
+        [p,j]=find(hit);
+        p=p(:); j=j(:);
+    end
+    % Only positives contribute to AP and coverage. Positions arrive in
+    % rank order, so their within-example ordinals give precision numerators.
+    offsets=[0;cumsum(count)];
+    ordinal=(1:numel(j))'-offsets(j);
+    ap=ap+sum(accumarray(j,ordinal./p,[m 1])./max(1,count));
+    last=p(offsets(find(count)+1));
+    cov=cov+sum(last-1);
+    valid=count>0 & count<L;
+    if ~compact && any(valid)
+        % Earlier negatives cost p-ordinal. If a positive is followed by
+        % an equal score, include negatives through the end of its group.
+        tied=s(1:end-1,:)==s(2:end,:);
+        if any(any(tied & hit(1:end-1,:)))
+            stop=mlc_tie_bounds(tied,hit);
+            negatives=cumsum(~hit(:));
+            previous=L*(j-1)-offsets(j);
+            lost=negatives(stop)-previous;
+        else
+            lost=p-ordinal;
         end
+        loss=accumarray(j,lost,[m 1]);
     end
     hits=hits+cumsum(sum(head,1));
     gainAt=cumsum(bsxfun(@times,head,weight),2);
     denom=reshape(ideal(max(1,bsxfun(@min,count,pos))),m,t);
     gain=gain+sum(gainAt./denom,1);
     if any(valid)
-        pairs=pairs+sum(wins./(count(valid).*(L-count(valid))));
+        possible=count(valid).*(L-count(valid));
+        pairs=pairs+sum((possible-loss(valid))./possible);
         eligible=eligible+nnz(valid);
     end
 end
