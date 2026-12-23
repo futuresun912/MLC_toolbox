@@ -6,7 +6,7 @@ restore=onCleanup(@()reset_session(saved,state)); %#ok<NASGU>
 addpath(root,fullfile(root,'tests'),fullfile(root,'function','util'));
 test_metrics(); test_evaluation_parity(); test_ridge(); test_mlknn(); test_projection();
 test_clmlc(); test_balanced_br(); test_gcv_br(); test_joint_br();
-test_br_reuse(); test_adaptive(); test_f1_gcv(); test_set_gcv();
+test_br_reuse(); test_adaptive(); test_f1_gcv(); test_set_gcv(); test_auto_gcv();
 rng(12,'twister'); before=rng; original=path;
 [X,Y,fold,kind]=read_Data('flags',5);
 check=load(fullfile(root,'dataset','index','5-fold','flags.mat'));
@@ -58,6 +58,14 @@ assert(norm(logicalSplit.scores{1}(fixed.indices,:)-info.scores{1}(fixed.indices
 fixed.indices=sparse(double(fixed.indices));
 [~,~,w]=mlc_run(fixed,runopts);
 assert(isequaln(u(2:end),w(2:end)));
+% Signed labels are equivalent to binary labels. Do not silently map
+% intermediate zeros in signed data (e.g. missing values) to negatives.
+fixed.target=2*Y-1;
+[~,~,signed]=mlc_run(fixed,runopts);
+assert(isequaln(signed(2:end),w(2:end)));
+fixed.target(1,1)=0;
+reject(@()mlc_run(fixed,runopts));
+fixed.target=Y;
 fixed.data(1,1)=NaN; reject(@()mlc_run(fixed,runopts));
 for item={{'BR','KernelBR'},{'PCA','MLKNN','BR'},{'ECC','rCC','BR'}}
     runopts.methods={item{1}};
@@ -94,6 +102,16 @@ assert(isequal(H,h) && norm(S-s,'fro')<1e-9 && ~any(H(1,:)) && all(H(2,:)));
 assert(numel(d.centers)==19 && all(d.leverage>=0 & d.leverage<1));
 assert(d.threshold==max(d.thresholds(d.looMicro==max(d.looMicro))));
 assert(isequal(size(KernelBR_predict(m,X([],:))),[5 0]));
+% Dropping the sole feature yields an intercept-only map. The fit must
+% ignore changes to the constant column, even for inexact decimals.
+for c=[2 .1]
+    x=c*ones(12,1); y=mod(1:12,2);
+    m=KernelBR_fit(x,y);
+    [h,s]=KernelBR_predict(m,[c;2*c;-c],1);
+    assert(isempty(m.columns) && all(isfinite(s)) && all(s==s(1)) && all(h==h(1)));
+    m=KernelBR_fit(x(1),y(1));
+    assert(KernelBR_predict(m,-c)==y(1));
+end
 end
 
 function order=rank_features(A,B)

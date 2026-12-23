@@ -1,7 +1,9 @@
-function benchmark_guard_time(out,names)
+function benchmark_guard_time(out,names,auto)
 %BENCHMARK_GUARD_TIME Compare SetGCV and GuardGCV on trial 1, fold 1.
+%   Pass true as argument 3 for GuardGCV vs AutoGCV.
 %   Use one BLAS thread. Alternate execution order within each dataset.
 %   The runner excludes data loading and evaluation from fit and test.
+if nargin<3, auto=false; end
 if nargin<2 || isempty(names)
     names={'flags','emotions','image','CAL500','scene','yeast',...
            'medical','enron','rcv1s1','corel5k','tmc2007'};
@@ -13,8 +15,14 @@ saved=path; restore=onCleanup(@()path(saved)); %#ok<NASGU>
 addpath(root,fullfile(root,'function','util'));
 f=fopen(out,'w'); assert(f>=0);
 output=onCleanup(@()fclose(f)); %#ok<NASGU>
-fprintf(f,'dataset,repeat,first,n_scores,set_train,set_test,guard_train,guard_test,max_score_change\n');
-methods={'SetGCV','GuardGCV'};
+if auto
+    methods={'GuardGCV','AutoGCV'};
+    columns='guard_train,guard_test,auto_train,auto_test';
+else
+    methods={'SetGCV','GuardGCV'};
+    columns='set_train,set_test,guard_train,guard_test';
+end
+fprintf(f,'dataset,repeat,first,n_scores,%s,max_score_change\n',columns);
 opts=struct('storeScores',true,'verbose',false,'metrics','core');
 for i=0:numel(names)
     if i==0, name='flags'; else, name=names{i}; end
@@ -26,7 +34,7 @@ for i=0:numel(names)
         opts.methods=methods(order);
         [~,~,~,info]=mlc_run(data,opts);
         err=abs(info.scores{1}(te,:)-info.scores{2}(te,:));
-        assert(all(err(:)==0),'GuardGCV changed continuous scores.');
+        assert(all(err(:)==0),'The paired classifiers returned different continuous scores.');
         if i>0
             times=[info.trainSeconds;info.testSeconds];
             fprintf(f,'%s,%d,%s,%d',name,r,opts.methods{1},numel(err));

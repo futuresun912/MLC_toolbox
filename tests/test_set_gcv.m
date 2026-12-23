@@ -48,7 +48,7 @@ for A={sparse(X),X+.01*reshape(sin(1:numel(X)),size(X))}
 end
 assert(isempty(br_joint_sample(p,11,9)));
 for value={NaN,2,-1,[0 1]}
-    for key={'balanceSupport','guard'}
+    for key={'balanceSupport','guard','auto'}
         bad=p; bad.joint.(key{1})=value{1}; failed=false;
         try
             br_joint_sample(bad,135,9);

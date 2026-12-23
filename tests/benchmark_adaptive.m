@@ -22,6 +22,9 @@ if isfile(out), error('MLCT:Exists','Choose a fresh output file.'); end
 f=fopen(out,'w'); assert(f>=0);
 output=onCleanup(@()fclose(f)); %#ok<NASGU>
 header=true;
+auto=any(strcmp(variants,'AutoGCV'));
+extra='';
+if auto, extra=',strategy'; end
 for i=1:numel(names)
     name=names{i};
     if trial>1 && strcmp(name,'image'), continue; end
@@ -30,7 +33,7 @@ for i=1:numel(names)
     [~,Y]=read_Data(name,5);
     Y=Y'>0;
     if header
-        fprintf(f,'dataset,trial,split,method,fold,n_test,penalty,beta,bonus,contextWeight,rareLabels,rareTP,rarePredicted,rarePositives,rareMacroF1,rareMicroF1,train,test,eval,%s\n',strjoin(info.metrics(2:end),','));
+        fprintf(f,'dataset,trial,split,method,fold,n_test,penalty,beta,bonus,contextWeight,rareLabels,rareTP,rarePredicted,rarePositives,rareMacroF1,rareMicroF1,train,test,eval,%s%s\n',strjoin(info.metrics(2:end),','),extra);
         header=false;
     end
     for k=1:size(v,2)
@@ -51,6 +54,11 @@ for i=1:numel(names)
             fprintf(f,'%s,%d,%s,%s,%d,%d',name,trial,info.source,info.methods{j},k,nnz(te));
             fprintf(f,',%.17g',[info.penalty(k,j),d.beta,d.bonus,weight,nnz(rare),sum(tp),nnz(H),nnz(truth),macro,micro,...
                 info.trainSeconds(k,j),info.testSeconds(k,j),info.evalSeconds(k,j),v(2:end,k,j)']);
+            if auto
+                strategy='-';
+                if isfield(d,'strategy'), strategy=d.strategy; end
+                fprintf(f,',%s',strategy);
+            end
             fprintf(f,'\n');
         end
     end
